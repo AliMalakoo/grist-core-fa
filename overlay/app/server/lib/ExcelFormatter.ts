@@ -59,8 +59,12 @@ class BaseFormatter {
       style.numFmt = excelDateFormat(this.widgetOptions.dateFormat, "yyyy-mm-dd");
     }
     if (this.widgetOptions.timeFormat) {
-      style.numFmt = excelDateFormat(this.widgetOptions.dateFormat!, "yyyy-mm-dd") + " " +
-        excelDateFormat(this.widgetOptions.timeFormat, "h:mm am/pm");
+      // A column may carry a timeFormat without a dateFormat (Time columns do). Don't
+      // synthesize a date part for them -- there is no date to show.
+      const datePart = this.widgetOptions.dateFormat ?
+        excelDateFormat(this.widgetOptions.dateFormat, "yyyy-mm-dd") + " " :
+        "";
+      style.numFmt = datePart + excelDateFormat(this.widgetOptions.timeFormat, "h:mm am/pm");
     }
     // For number formats - we will support default excel formatting only,
     // those formats strings are the defaults that LibreOffice Calc is using.

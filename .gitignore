@@ -15,3 +15,7 @@ overlay-conflicts.txt
 overlay-list-conflicts.txt
 .DS_Store
 *.swp
+
+# Throwaway verification artifacts (xlsx samples, screenshots).
+/tmp-samples/
+/samples/
