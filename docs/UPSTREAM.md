@@ -343,7 +343,7 @@ Grist Labs را *جایگزین* می‌کرد).
   (چون `server.getBundledWidgets().length > 0`). پیش‌نمایش/داکر باید **یک‌بار ری‌استارت** شود
   تا PluginManager plugin جدید را کشف کند؛ بعد، ویجت‌ها در منوی «Add new → Custom widgets»
   گالری ظاهر می‌شوند.
-- **محتویات (۴۰ ویجت ثبت‌شده):**
+- **محتویات (۳۸ ویجت ثبت‌شده):**
   ۱) مجموعهٔ **رسمی** gristlabs/grist-widget (مخزن ~۵MB، Apache-2.0): actionbutton, calendar,
   clipboard, custom-widget-builder, drop-down, dropbox-embed, flashcards, inspect (۴ ابزار),
   invoices, map, markdown, notepad, pivottable, printlabels, purchase-orders, qrcode,
@@ -351,9 +351,16 @@ Grist Labs را *جایگزین* می‌کرد).
   گالری رسمی مجاز کرده: `chart` (`gristlabs/custom-charts-widget`, gh-pages build, ~۱۴MB،
   «Advanced charts»)، `vibe-view` (~۰.۱MB) و `varamil/simplefilter` (~۰.۴MB).
   ۲) کاتالوگ **grist-widget-sdk** (MIT)، از برنچ غیرتغییرپذیر `widgets-dist`، زیر `<slug>/v0/`
-  (کانال major upstream): attachment-viewer, bulk-editor, chart-builder, document-template,
+  (کانال major upstream): attachment-viewer, bulk-editor, document-template,
   duplicate-finder, file-uploader, gantt, grouped-view, kanban-board, mermaid-diagram,
-  record-editor, record-selector, schema-viewer, signature-pad — **بدون `map` و `mail-merge`**.
+  record-editor, schema-viewer, signature-pad — **بدون `map` و `mail-merge`**.
+- **تکراری‌های حذف‌شده (به‌نفع ویجت اصلیِ Grist):** `chart-builder` (SDK) حذف شد — همان کارِ
+  `chart` رسمی gristlabs را می‌کرد؛ `record-selector` (SDK) حذف شد — همان کارِ `drop-down`
+  رسمی gristlabs را می‌کرد (انتخاب رکورد از یک ستون). بقیهٔ جفت‌های ظاهراً مشابه عمداً ماندند:
+  Image viewer (تصویر از آدرس URL)، Attachment viewer (فایل‌های پیوستِ رکورد + گالری)،
+  renderhtml (HTML ساده)، Markdown و Notepad (سند متن‌محور، دو سبک ویرایش رسمی)، invoices و
+  purchase-orders (دو نمونهٔ مختلفِ اسناد خودِ Grist)، grouped-view (گروه‌بندی + جمع‌ها) در
+  برابر Pivot table (ساخت pivot کامل).
 - **عمداً کنار گذاشته‌شده:** `jupyterlite` (~۳۶MB؛ پایتونِ کامل داخل مرورگر)؛ چهار ویجتی که
   خود upstream هم منتشر نکرده (exoplanet, inspect#columns, pedigree, timeline — فایل‌ها در
   بسته هستند اما در widgets.json نیستند؛ همان رفتار publish.js بالادستی است)؛ و `memes` و
@@ -370,7 +377,7 @@ Grist Labs را *جایگزین* می‌کرد).
   مقادیر بالادستی است.
 - **آزمایش:** `readManifest` اسکریپتِ سرور (در `app/server/lib/manifest.ts`) با همین فایل
   green شده؛ با استابِ `GristServer` (`getPlugins`/`getPluginUrl`/`getTag`) خروجی
-  `getWidgetsInPlugins` + `DiskWidgetRepository` تولید شد: ۴۰ ویجت، صفر شناسهٔ تکراری،
+  `getWidgetsInPlugins` + `DiskWidgetRepository` تولید شد: ۳۸ ویجت، صفر شناسهٔ تکراری،
   همهٔ فایل‌های ارجاع‌شده روی دیسک حاضرند، urlها به `/v/<tag>/widgets/grist-widgets/…` ختم
   می‌شوند. چیزی در خود اپلیکیشن گالری دستی تست نشده — بعد از ری‌استارتِ پیش‌نمایش، «Add new
   → Widget → Custom widget» را باز کنید.
