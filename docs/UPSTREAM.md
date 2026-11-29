@@ -326,6 +326,61 @@ bالاتر از ۲۳ (مثل «۲۶:۳۰» به معنای مدت) و منفی 
 - **در مرورگر کلیک نشده**؛ فرم‌ها (`Forms/Field`, `FormRenderer`) مسیر `<input type="time">`
   را می‌سازند اما رنگ/کامپوننت مرورگر متفاوت است — دستی بررسی کنید.
 
+## ۱۳. ویجت‌های سفارشی bundleشده (`plugins/grist-widgets/`) — گالری بدون اینترنت
+
+مسئله: «Custom Widget» در grist گالری‌اش را از `GRIST_WIDGET_LIST_URL` (فهرست ریموت) یا از
+pluginهای محلی که `components.widgets` دارند می‌خواند. این fork هر دو مجموعه‌ی ویجت‌های
+منتشرشده را **داخل خود برنامه** می‌برد — به‌صورت یک built-in plugin — تا بدون اینترنت هم
+در گالری دیده شوند و لازم نباشد `GRIST_WIDGET_LIST_URL` را روی چیزی ست کنیم (که فهرست خود
+Grist Labs را *جایگزین* می‌کرد).
+
+- **مسیر:** `plugins/grist-widgets/` (built-in plugin). `manifest.yml` آن فقط
+  `components.widgets: widgets.json` را معرفی می‌کند. Grist پوشه‌ی plugin را روی
+  `/widgets/grist-widgets/` (با تگ `/v/<tag>/`) سرو می‌کند؛ ارجاع‌های `grist-plugin-api.js`
+  به نسخهٔ خودِ برنامه جایگزین می‌شوند (سرور این را خودش انجام می‌دهد).
+- **`widgets.json`** همان فرمت «grist-widget» است؛ با `buildWidgetRepository(...,
+  { localOnly: true })` خوانده می‌شود و `enableWidgetRepository` را خودبه‌خود روشن می‌کند
+  (چون `server.getBundledWidgets().length > 0`). پیش‌نمایش/داکر باید **یک‌بار ری‌استارت** شود
+  تا PluginManager plugin جدید را کشف کند؛ بعد، ویجت‌ها در منوی «Add new → Custom widgets»
+  گالری ظاهر می‌شوند.
+- **محتویات (۴۰ ویجت ثبت‌شده):**
+  ۱) مجموعهٔ **رسمی** gristlabs/grist-widget (مخزن ~۵MB، Apache-2.0): actionbutton, calendar,
+  clipboard, custom-widget-builder, drop-down, dropbox-embed, flashcards, inspect (۴ ابزار),
+  invoices, map, markdown, notepad, pivottable, printlabels, purchase-orders, qrcode,
+  renderhtml, rendervideo, viewer, whackacell — به‌همراه سه ویجت external که خود upstream در
+  گالری رسمی مجاز کرده: `chart` (`gristlabs/custom-charts-widget`, gh-pages build, ~۱۴MB،
+  «Advanced charts»)، `vibe-view` (~۰.۱MB) و `varamil/simplefilter` (~۰.۴MB).
+  ۲) کاتالوگ **grist-widget-sdk** (MIT)، از برنچ غیرتغییرپذیر `widgets-dist`، زیر `<slug>/v0/`
+  (کانال major upstream): attachment-viewer, bulk-editor, chart-builder, document-template,
+  duplicate-finder, file-uploader, gantt, grouped-view, kanban-board, mermaid-diagram,
+  record-editor, record-selector, schema-viewer, signature-pad — **بدون `map` و `mail-merge`**.
+- **عمداً کنار گذاشته‌شده:** `jupyterlite` (~۳۶MB؛ پایتونِ کامل داخل مرورگر)؛ چهار ویجتی که
+  خود upstream هم منتشر نکرده (exoplanet, inspect#columns, pedigree, timeline — فایل‌ها در
+  بسته هستند اما در widgets.json نیستند؛ همان رفتار publish.js بالادستی است)؛ و `memes` و
+  `stock-monitor` (package.json ندارند؛ فایل‌ها هست، منتشر نمی‌شوند).
+- **ارجاع‌های `grist-plugin-api.js` به آدرس ریموت** (مثل docs.getgrist.com) در این بسته به
+  `./grist-plugin-api.js` بازنویسی شده‌اند تا لایهٔ API آفلاین کار کند. بقیهٔ وابستگی‌های CDN
+  (vue, moment, leaflet, CodeMirror/easymde/quill در ویجت‌های رسمی) دست‌نخورده‌اند — آن ویجت‌ها
+  در زمان اجرا به اینترنت آن سرویس‌ها نیاز دارند، دقیقاً مثل گالری خودِ upstream. ویجت‌های
+  SDK همهٔ وابستگی‌ها را inline دارند و آفلاین کامل‌اند.
+- **نسخه/ارزآوری:** SDK — مطابق `widgets-dist` (iota: هر فولدر slug/v0 = آخرین 0.x منتشرشده)؛
+  رسمی — مطابق تگ‌های زیرماژول upstream در v1.7.22. شناسه‌های ویجت دست‌نخورده مانده‌اند
+  (`@gristlabs/widget-*`, `@grist-widgets/*/v0`, `@varamil/widget-simplefilter`) تا داکیومنت‌هایی
+  که از قبل آن ویجت‌ها را دارند همین‌جا به‌روز شوند؛ `renderAfterReady`/`accessLevel` همان
+  مقادیر بالادستی است.
+- **آزمایش:** `readManifest` اسکریپتِ سرور (در `app/server/lib/manifest.ts`) با همین فایل
+  green شده؛ با استابِ `GristServer` (`getPlugins`/`getPluginUrl`/`getTag`) خروجی
+  `getWidgetsInPlugins` + `DiskWidgetRepository` تولید شد: ۴۰ ویجت، صفر شناسهٔ تکراری،
+  همهٔ فایل‌های ارجاع‌شده روی دیسک حاضرند، urlها به `/v/<tag>/widgets/grist-widgets/…` ختم
+  می‌شوند. چیزی در خود اپلیکیشن گالری دستی تست نشده — بعد از ری‌استارتِ پیش‌نمایش، «Add new
+  → Widget → Custom widget» را باز کنید.
+- **برای به‌روزرسانی:** محتواها را از نو بگیرید (همان منابع بالا)، `widgets.json` را با
+  همان اسکریپت تولید کنید (SPEC.md + package.json هر ویجت منبع)، و فایل‌ها را به
+  `added-files.txt` اضافه و `rerecord.sh` را اجرا کنید. فایل‌های بیلدشده را دستی ویرایش
+  نکنید؛ ارجاع‌ها را عوض نکنید مگر برای همان الگوی grist-plugin-api.js.
+- **لگ‌ها:** `log.info("Found N valid plugins")` در بوت سرور (با `GRIST_EXPERIMENTAL_PLUGINS`
+  لازم نیست؛ این plugin experimental نیست).
+
 ## قبل از هر انتشار، این فهرست را ببینید
 
 ```bash
