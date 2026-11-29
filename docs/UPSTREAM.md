@@ -85,6 +85,15 @@ hook: `ParseOptions.jalali?: boolean` و تابع `fromJalali()` که در اب�
 > همان رشتهٔ date-only را می‌پسندد و `parseDateTime` هرگز نوبتش را نمی‌بیند — زمان بی‌صدا دور
 > ریخته می‌شود. علائم bidi (LRM/RLM/RLE…) هم پاک می‌شوند، وگرنه یک کپی از چت زمان را گم می‌کند.
 > تست: «should hand a time typed with the date on to the ordinary parser».
+>
+> **نرمال‌سازی ورودی تایپ/پیست:** همهٔ مسیرهای ورودی — `parseDate`، `parseDateStrict`،
+> `parseDateTime` و `standardizeTime` — اول از `normalizeTypedDateText()` رد می‌شوند: علائم bidi
+> و BOM پاک می‌شوند و ارقام فارسی/عربی/تمام‌پهنا به لاتین نگاشت می‌شوند (`toLatinDigits`)،
+> و `normalizeMeridiem()` نشان‌های «ق.ظ/ب.ظ» (با فاصلهٔ داخلیِ دلخواه) را به `AM`/`PM` تبدیل
+> می‌کند. پس «۱۴۰۵/۰۹/۰۱ ۱۴:۳۰» و «1405/09/01 14:30» یکسان دیده می‌شوند. محدودیت آگاهانهٔ
+> pre-existing: رشتهٔ ترکیبی date+time در حالت lenient (`parseDate` تک‌رشته‌ای) هنوز `null`
+> برمی‌گرداند چون `PARSER_FORMATS` از این شکل بی‌بهره است؛ ویرایشگر DateTimeEditor زمان را جدا
+> می‌فرستد و این مسیر را نمی‌بیند.
 
 ## ۶. `app/common/WidgetOptions.ts` + `app/client/widgets/UserType.ts` — گزینهٔ ویجت
 
@@ -141,17 +150,26 @@ Double-click روی خود رویداد (Record Card).
 ## ۹. `assets/locales/fa.{client,server}.json` + تست‌ها — ترجمه
 
 این دو فایل **ساختهٔ ما نیستند**: grist-core آن‌ها را از Weblate می‌گیرد. کاری که ما می‌کنیم
-پرکردن/درست‌کردن همان کلیدهاست — `fa.client.json` ۱۹۵ گروه و ۱۴۵۸ کلید، `fa.server.json` ۱۳ کلید،
-هیچ کلید تازه‌ای اختراع نشده و نام کلیدها بایت‌به‌بایت مثل `en` است (فاصله‌های انتهایی و `{{- x }}`
-معنا دارند).
+پرکردن/درست‌کردن همان کلیدهاست — `fa.client.json` ۱۹۶ گروه و ۱۴۶۰ کلید (en: ۲۴۷ گروه و ۳۱۹۴
+کلید)؛ `fa.server.json` ۱۳ کلید، هیچ کلید تازه‌ای اختراع نشده و نام کلیدها بایت‌به‌بایت مثل `en`
+است (فاصله‌های انتهایی و `{{- x }}` معنا دارند).
+
+**کلیدهای ترجمه‌نشده عمداً غایب‌اند.** حدود ۱۵۷۷ کلید (در ۵۲ گروه کامل، مثل `commandList`،
+`AdminPanel`، `GristTooltips`) در `fa.client.json` نیستند؛ i18next آن‌ها را انگلیسی نشان
+می‌دهد و Weblate آن‌ها را در صف ترجمه نگه می‌دارد. این فرایند درست است چون کلیدِ غایب یعنی
+«هنوز ترجمه نشده» و جای آن در Weblate محفوظ است؛ اما یک نسخهٔ عیناً-کپی‌شدهٔ انگلیسی در فایل
+«ترجمه‌شده» علامت می‌خورد و برای همیشه از صف ترجمه بیرون می‌رود. پس هرگز کلیدهای غایب را
+از `en` کپی نکنید — فقط کلیدی که واقعاً فارسی‌اش نوشته شده را اضافه کنید.
 
 > **Rationale:** اگر کلیدی را که upstream می‌فرستد عوضی بنویسیم، `sanitize_translations.js` رد
 > می‌کند یا UI آن رشته را انگلیسی نشان می‌دهد؛ پس فهرست کلیدها از upstream می‌آید نه از ما.
 >
-> **Check:** `node buildtools/sanitize_translations.js` باید rc=0 بدهد، و اگر نسخهٔ جدید کلید تازه‌ای
-> به `en.client.json` اضافه کرد، `fa.client.json` باید همان کلید را (ترجمه‌نشده) بگیرد — اسنیپت
-> پایین همین صفحه آن را می‌شمارد. `test/server/lib/sendAppPage.ts` هم افزوده شده تا
-> `lang`/`dir`/`data-calendar` سمت سرور بدون مرورگر آزمایش شود.
+> **Check:** `node buildtools/sanitize_translations.js` باید rc=0 بدهد. اگر نسخهٔ جدید upstream
+> کلید تازه‌ای به `en.client.json` اضافه کرد، `fa.client.json` را **غایب** بگذارید (غیبت یعنی
+> «هنوز ترجمه نشده» و در صف Weblate می‌ماند). اسنیپت پایین همین صفحه فقط شمارش می‌کند؛ انتظار
+> فعلی: `keys to translate` ≈ ۱۵۷۷ (هیچ اقدامی لازم نیست) و `stale keys` = صفر.
+> `test/server/lib/sendAppPage.ts` هم افزوده شده تا `lang`/`dir`/`data-calendar` سمت سرور
+> بدون مرورگر آزمایش شود.
 
 ## ۱۰. منوها و پاپ‌آپ‌های شناور در RTL + حدس نوع ستون با ارقام فارسی
 
@@ -186,7 +204,7 @@ Double-click روی خود رویداد (Record Card).
 - `Rtl.css`: آینه‌سازی ماسکِ ellipsis در markdown، فاصله‌گذاریِ شماره‌ٔ اعتبارسنجی و
   `mod-add-column`، حاشیهٔ `info_toggle_icon`، جهتِ `linked_dst::before` (◀) و یک بلوک
   `@media print` برای `.print-widget` (حاشیه و padding ردیف‌شمارها در چاپ RTL).
-- **وضعیت:** کامپایل (`tsc --noEmit`)، bundle توسعه‌ای و `test:common` سبز (۸۷۶ پاس)؛
+- **وضعیت:** کامپایل (`tsc --build`)، bundle توسعه‌ای و `test:common` سبز (۸۹۵ پاس)؛
   round-trip تازه→overlay→مقایسهٔ بایت به‌بایت تمیز است. اما **در مرورگر کلیک نشده** —
   منوها/پاپ‌آپ‌ها، گرید RTL و کلیدهای جدید باید دستی بررسی شوند. کلیدهای جهت‌نمای popweasel
   در زیر-منو عمداً هاردکد باقی ماندند (ArrowRight باز می‌کند / ArrowLeft می‌بندد)؛ در RTL
@@ -233,6 +251,72 @@ Double-click روی خود رویداد (Record Card).
 قبلی را می‌بینند (همان رفتار timezone در upstream). و import/paste هنوز از همان محدودیت
 مستند (`parseDateStrict` پرچم per-column جلالی را نمی‌گیرد) تبعیت می‌کنند.
 
+## ۱۲. نوع ستون «ساعت» (Time) — فرمت، ویرایشگر، فیلتر، ایمپورت/اکسپورت
+
+یک نوعِ تازه به grist اضافه شده: `Time` (مثل DateTime، اما فقط زمان). کاربرد اصلی آن زمانِ
+روز است، اما چون مقدارش «ثانیه از نیمه‌شب» و **بدون گرد کردن ۲۴ساعته** ذخیره می‌شود، ساعت‌های
+bالاتر از ۲۳ (مثل «۲۶:۳۰» به معنای مدت) و منفی هم نگه داشته می‌شوند.
+
+- **نمایش** (`app/common/ValueFormatter.ts` + `app/common/timeOfDay.ts` جدید): `TimeFormatter`
+  قالب ردیف (`widgetOptions.timeFormat`، پیش‌فرض `HH:mm`) را می‌خواند و با ارقام محلی سند
+  قالب‌بندی می‌کند؛ اعداد بالاتر از ۲۴ هم رندر می‌شوند (`formatTimeOfDay`). گزینهٔ جدید
+  `WidgetOptions.timeFormat` به انتخاب‌گر قالب اضافه شده؛ ارقام مقایسه‌ای در فیلتر با ارقام
+  لاتین انجام می‌شوند (`ValueFormatter` ارقام را قبل از مقایسه نرمال می‌کند).
+- **ارقام در ورودی** (`app/common/parseDate.ts`، `app/common/ValueConverter.ts`): Parse حالت
+  تایپ/پیست وقت را با `parseTimeOfDay` می‌گیرد (ارقام فارسی/عربی/تمام‌پهنا، `HH:mm`،
+  `HH:mm:ss`، ممیز ثانیه، mersدیِ «ب.ظ/ق.ظ/عصر/صبح» و `AM/PM`، و ± ساعت‌های بزرگ مثل `26:30`)؛
+  `parseDate`/`parseDateTime` و `standardizeTime` هم ورودی را اول از `normalizeTypedDateText`
+  رد می‌کنند (§۵ را ببینید). یک پیش‌فیکس/پس‌فیکس عددی اضافه باعث می‌شود رشته نامعتبر شناخته
+  شود (مثل upstream با تاریخ).
+- **ویرایشگر** (`app/client/widgets/TimeEditor.ts` + `TimeTextBox.ts` جدید؛ معرفی در
+  `UserTypeImpl.ts` و `UserType.ts`): `TimeTextBox` تنظیم `timeFormat` را به `TimeEditor`
+  می‌دهد؛ `TimeEditor` یک فیلد عددیِ ساده با `DocTimeEditor` و نرمال‌سازی ارقام فارسی است؛
+  مقایسهٔ نمایش در خود ویرایشگر همیشه لاتین است تا تأیید چک با مقدار واقعاً ذخیره‌شده مقایسه
+  شود.
+- **فیلتر** (`app/common/ColumnFilterFunc.ts`، `app/common/gristTypes.ts`): فیلتر بازه‌ای
+  (`is:range`) برای `Time` فعال است؛ bounds به همان یکای ثانیه‌بر‌نیمه‌شب نرمال می‌شوند و
+  `isTimeType()` در `gristTypes` همهٔ «زمان‌مانند»‌ها را تشخیص می‌دهد. منوی فیلتر
+  (`ColumnFilterMenuModel.ts`) و `GristData` (تایپ‌های `Time`/Error/Unsupported) پشتیبانی
+  می‌کنند؛ `GridViewMenus.ts` گزینهٔ ستون «Time» را به فهرست نوع‌ها اضافه می‌کند.
+- **ایمپورت/اکسپورت**: `app/server/lib/DocStorage.ts` ستون SQLite نوع `TIME` را به
+  `NUMERIC` نگاشت می‌کند (خود مقدار ثانیه‌بر‌نیمه‌شب است، مثل Date بر حسب روز)؛
+  `ExportTableSchema.ts` فیلد `time` با `gristFormat: <timeFormat یا HH:mm>` می‌سازد.
+  `ExcelFormatter.ts` سلول Time را به رشتهٔ `HH:mm` (با fractional seconds) می‌نویسد و مرجع
+  numFmt را همان قالب `HH:MM` در اکسل برمی‌گزیند؛ `ExcelImporter` برای ستون‌های متنی، اعداد
+  شناورِ اکسل را به ثانیه‌بر‌نیمه‌شب تبدیل می‌کند.
+- **ChartView**: ستون Time مثل Numeric تلقی می‌شود (`isNumericLike`)؛ برای یاری plotly یک
+  `clockGetter` مقدار را با همان قالبی که فیلد دارد (پیش‌فرض `HH:mm`) به رشتهٔ ساعت تبدیل
+  می‌کند تا محور X خوانا بماند؛ برچسب‌های محور با ارقام لاتین و `false` برای ارقام محلی صدا
+  زده می‌شوند.
+- **فرمول‌ها** (`sandbox/grist/{objtypes,usertypes,moment,grist,formula_prompt}.py`):
+  فرمول‌ها یک `GristTime` می‌بینند (زیرکلاس float؛ ثانیه‌بر‌نیمه‌شب، بدون گرد کردن ۲۴ساعته).
+  جمع/تفریق آن با ثانیه‌های معمولی و با عددِ (که به **دقیقه** تعبیر می‌شود) کار می‌کند؛
+  `time1 - time2` عددِ **دقیقه** می‌دهد تا `rec.End - rec.Start` مثل محاسبهٔ مدت طبیعی بماند.
+  `datetime.timedelta` هم پذیرفته می‌شود. `GristTime.__repr__` هم «۵:۳۰»/«۲۶:۳۰» را به
+  `HH:MM` می‌سازد تا نمایش خودکار Grist هم خوانا باشد. تبدیل‌ها: `Time ← datetime.time`
+  (ثانیه‌بر‌نیمه‌شب)، `Time ← str` با همان قواعد `parse_time_of_day` (Latin/عربی/فارسی
+  ارقام، ±، ممیز کسری، mersدی)، `Time ← datetime`/`datetime.date` (زمان داخل datetime
+  برداشته می‌شود یا خطا)، `Time ← عدد` (مستقیم).
+- **test**: `sandbox/grist/test_time_types.py` (تست‌های پایتون) و `app/common/timeOfDay.ts`
+  + `test/common/timeOfDay.ts` (تست‌های TS) پوشش parse/format/round-trip را می‌دهند؛
+  `yarn run test:common` = ۸۹۵ پاس. لیترال‌های زمانی داخل فرمول مثل `"2:30pm"` مستقیم
+  parse می‌شوند؛ عددِ تنها (مثل `13300`) یک timestamp خام نیست — در فرمول به‌صورت دقیقه
+  تعبیر می‌شود.
+- **Locale‌ها**: تصمیم آگاهانه — فهرست currencies در `Locales.ts` تومان ایران (`IRT`) را
+  با نام صریح «Iranian Toman (تومان)» اضافه می‌کند (Intl برایش ورودی ندارد) و
+  `NumberFormat.ts` دو واحد بی‌علامتِ قابل‌استفاده در Intl (`IRR`/`IRT`) را خودمان رندر
+  می‌کند: `PERSIAN_CURRENCY_SYMBOLS` + `buildNumericPartFormat()` و با LRI/PDI (U+2066/
+  U+2069) جفت «علامت + عدد» را در RTL در یک راستا نگه می‌دارد.
+
+**محدودیت‌های آگاهانه:**
+- ورودی متنیِ خام «۱۳۳۰۰» در یک ستون **ریاضی** (عدد پانزده هزار است و نه ۱۳:۳۰) — برای
+  نوشتن زمان در فرمول از رشته استفاده کنید؛ `GristTime + number` همیشه number را دقیقه
+  می‌گیرد.
+- `GristTime.__repr__` فقط تا `HH:MM`؛ ثانیه‌ها در آن نشان داده نمی‌شوند (نمایش خودکار Grist
+  برای ثانیه‌های دقیق، ممیز کسری را می‌گذارد).
+- **در مرورگر کلیک نشده**؛ فرم‌ها (`Forms/Field`, `FormRenderer`) مسیر `<input type="time">`
+  را می‌سازند اما رنگ/کامپوننت مرورگر متفاوت است — دستی بررسی کنید.
+
 ## قبل از هر انتشار، این فهرست را ببینید
 
 ```bash
@@ -241,7 +325,7 @@ node buildtools/sanitize_translations.js                       # rc=0
 node buildtools/write_static_locales.js assets/locales ext/assets/locales
 yarn run test:common
 yarn run lint
-grep -c 'html\[dir="rtl"\]' app/client/ui/Rtl.css            # ۱۱۰ قاعده؛ نباید صفر شود
+grep -c 'html\[dir="rtl"\]' app/client/ui/Rtl.css            # ۱۳۱ قاعده؛ نباید صفر شود
 grep -rn 'grid_view_data\|\.column_names' app/client/ui/Rtl.css | head -3   # هندسهٔ گرید آینه نشده
 python3 - <<'PY'
 import json
@@ -253,5 +337,6 @@ print('keys to translate:', len(new), '| stale keys:', len(gone))
 PY
 ```
 
-`keys to translate` باید صفر باشد؛ اگر نبود، کلیدهای تازه را از `en.client.json` **عیناً** کپی کنید
-(فاصله‌های انتهایی و `{{- x }}` معنا دارند) و بعد `sanitize_translations.js` را دوباره اجرا کنید.
+`keys to translate` قرار نیست صفر باشد: حدود ۱۵۷۷ کلید عمداً غایب‌اند (§۹ را ببینید) تا در
+صف Weblate بمانند؛ فقط `stale keys` باید صفر باشد. هرگز کلیدهای غایب را از `en.client.json`
+کپی نکنید. `sanitize_translations.js` را دوباره اجرا کنید.

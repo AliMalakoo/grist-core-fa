@@ -192,6 +192,23 @@ export const typeDefs: any = {
     },
     default: "TextBox",
   },
+  Time: {
+    label: "Time",
+    icon: "Clock",
+    widgets: {
+      TextBox: {
+        cons: "TimeTextBox",
+        editCons: "TimeEditor",
+        icon: "FieldTextbox",
+        options: {
+          timeFormat: "HH:mm",
+          alignment: "center",
+          jalali: null,               // See the Date widget above.
+        },
+      },
+    },
+    default: "TextBox",
+  },
   Choice: {
     label: "Choice",
     icon: "FieldChoice",

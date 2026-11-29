@@ -28,18 +28,18 @@
  * used elsewhere in the document.
  */
 import { CalendarDate } from "app/client/components/CalendarSource";
-import { CalendarHost, CalendarWidget, PERSPECTIVES, Perspective } from "app/client/components/CalendarWrapper";
+import { CalendarHost, CalendarWidget, Perspective, PERSPECTIVES } from "app/client/components/CalendarWrapper";
 import { loadToastUICalendar, ToastUICalendarModule } from "app/client/lib/imports";
 import { detectCurrentLang } from "app/client/lib/localization";
 import { reportError } from "app/client/models/errors";
 import { theme } from "app/client/ui2018/cssVars";
-
-import { Disposable, dom, styled } from "grainjs";
 import {
   addJalaliMonths, gregorianToJalali, JALALI_MONTHS_FA, JALALI_WEEKDAYS_FA,
-  JALALI_WEEKDAYS_SHORT_FA, jalaliToGregorian, jalaliToUnixDays,
-  jalaliToday, jalaliWeekdayIndex, toPersianDigits, unixDaysToJalali,
+  JALALI_WEEKDAYS_SHORT_FA,
+  jalaliToday, jalaliToGregorian, jalaliToUnixDays, jalaliWeekdayIndex, toPersianDigits, unixDaysToJalali,
 } from "app/common/jalali";
+
+import { Disposable, dom, styled } from "grainjs";
 
 import type { EventObject, TZDate } from "@toast-ui/calendar";
 
@@ -166,9 +166,9 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
 
     // Delegated interaction: the DOM inside the root is rebuilt on every render, so listeners
     // belong one level up.
-    this._root.addEventListener("click", (ev) => this._onClick(ev));
-    this._root.addEventListener("dblclick", (ev) => this._onDoubleClick(ev));
-    this._root.addEventListener("mousedown", (ev) => this._onMouseDown(ev));
+    this._root.addEventListener("click", ev => this._onClick(ev));
+    this._root.addEventListener("dblclick", ev => this._onDoubleClick(ev));
+    this._root.addEventListener("mousedown", ev => this._onMouseDown(ev));
 
     this.onDispose(() => {
       this._closePopover();
@@ -234,9 +234,9 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
       this._anchor = startOfDay(new Date());
     } else {
       const sign = method === "next" ? 1 : -1;
-      this._anchor = this._view === "month"
-        ? moveJalaliMonth(this._anchor, sign)
-        : new Date(a.getFullYear(), a.getMonth(), a.getDate() + sign * (this._view === "week" ? 7 : 1));
+      this._anchor = this._view === "month" ?
+        moveJalaliMonth(this._anchor, sign) :
+        new Date(a.getFullYear(), a.getMonth(), a.getDate() + sign * (this._view === "week" ? 7 : 1));
     }
     this.updateUIAfterNavigation();
   }
@@ -279,6 +279,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
     this.render();
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents -- upstream EventObject resolves to any
   public getEvent(rowId: number): EventObject | null {
     return this._events.get(rowId) ?? null;
   }
@@ -453,7 +454,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
 
   private _openDayPopover(anchor: HTMLElement, cell: DayCell, events: EventObject[]) {
     this._closePopover();
-    const pop = dom("div.jcal_popover", { role: "dialog" }) as HTMLElement;
+    const pop = dom("div.jcal_popover", { role: "dialog" });
     pop.appendChild(dom(
       "div.jcal_popover_title",
       `${JALALI_WEEKDAYS_FA[jalaliWeekdayIndex(cell.jy, cell.jm, cell.jd)]} ` +
@@ -562,7 +563,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
   private _dragBounds(): { fromMs: number; toMs: number } | null {
     if (this._dragAnchorMs === null || this._dragCurrentMs === null) { return null; }
     return { fromMs: Math.min(this._dragAnchorMs, this._dragCurrentMs),
-             toMs: Math.max(this._dragAnchorMs, this._dragCurrentMs) };
+      toMs: Math.max(this._dragAnchorMs, this._dragCurrentMs) };
   }
 
   private _applyDragSelection() {
@@ -580,7 +581,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
     this._dragCleanup = null;
     this._dragAnchorMs = null;
     this._dragCurrentMs = null;
-    this._root.querySelectorAll(".jcal_cell_selecting").forEach((el) => el.classList.remove("jcal_cell_selecting"));
+    this._root.querySelectorAll(".jcal_cell_selecting").forEach(el => el.classList.remove("jcal_cell_selecting"));
   }
 
   private _finishDrag() {
@@ -599,7 +600,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
           this._host.onOpen(rowId);
         }
       })
-      .catch((err) => reportError(err as Error));
+      .catch(err => reportError(err as Error));
   }
 
   private _onClick(ev: MouseEvent) {
@@ -634,7 +635,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
     const end = isAllDay ? new Date(gy, gm - 1, gd, 0, 0, 0, 0) : new Date(gy, gm - 1, gd, 10, 0, 0, 0);
     this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllDay)
       .then((rowId) => { if (rowId) { this._host.onSelect(rowId); } })
-      .catch((err) => reportError(err as Error));
+      .catch(err => reportError(err as Error));
   }
 }
 
@@ -647,7 +648,7 @@ function dataDate(d: Date): string {
 
 // Parses the same "YYYY-M-D" back into a local-midnight timestamp, or null when it doesn't parse.
 function dataDateToMs(attr: string | null): number | null {
-  const match = attr && attr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const match = attr?.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (!match) { return null; }
   const [, y, m, d] = match;
   const ms = new Date(Number(y), Number(m) - 1, Number(d)).getTime();
