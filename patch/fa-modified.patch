@@ -1,5 +1,5 @@
 diff --git a/app/client/components/CalendarWrapper.ts b/app/client/components/CalendarWrapper.ts
-index cf746d4..a2ed981 100644
+index cf746d44e..6e4245909 100644
 --- a/app/client/components/CalendarWrapper.ts
 +++ b/app/client/components/CalendarWrapper.ts
 @@ -1,6 +1,6 @@
@@ -10,7 +10,60 @@ index cf746d4..a2ed981 100644
  import { theme } from "app/client/ui2018/cssVars";
  import { ColumnsToMap } from "app/plugin/CustomSectionAPI";
  
-@@ -256,7 +256,7 @@ export class CalendarWrapper extends Disposable {
+@@ -64,6 +64,9 @@ export class CalendarWrapper extends Disposable {
+   }
+ 
+   private _calendar: Calendar;
++  // The view the calendar is showing. Day and week are display-only: the grid there shows the
++  // records that exist and never creates one on a drag (see _gridSelectionFor).
++  private _perspective: Perspective;
+ 
+   // The row drawn with the selection accent, if any. TUI has no idea of a selected event and
+   // redrawing one would drop the accent, so every draw puts it back from here.
+@@ -92,6 +95,7 @@ export class CalendarWrapper extends Disposable {
+     perspective: Perspective,
+   ) {
+     super();
++    this._perspective = perspective;
+     const startDayOfWeek = weekStartToIndex(this._weekStart);
+     this._calendar = new Ctor(this._container, {
+       week: { taskView: false, startDayOfWeek },
+@@ -102,10 +106,11 @@ export class CalendarWrapper extends Disposable {
+       theme: this._calendarTheme(),
+       useFormPopup: false,      // we never use TUI's create/edit form; see the selectDateTime handler
+       useDetailPopup: false,    // we open Grist's Record Card on double-click instead
+-      // Double-click an empty cell to create an event. With useFormPopup off, TUI emits
+-      // selectDateTime directly (no popup): we add the Grist row for the dragged range and open
+-      // Grist's Record Card on it. Double-click an existing event also opens the Record Card.
+-      gridSelection: { enableDblClick: true, enableClick: false },
++      // Double-click an empty cell creates an event in the month view only. With useFormPopup off,
++      // TUI emits selectDateTime directly (no popup): we add the Grist row for the dragged range and
++      // open Grist's Record Card on it. Double-click an existing event also opens the Record Card.
++      // Day and week are display-only: no selection box, no creation, just the records that exist.
++      gridSelection: this._gridSelectionFor(perspective),
+       template: this._timeTemplates(),
+       calendars: [{
+         id: CALENDAR_NAME,
+@@ -163,10 +168,18 @@ export class CalendarWrapper extends Disposable {
+   public setReadOnly(isReadOnly: boolean) { this._calendar.setOptions({ isReadOnly }); }
+ 
+   public changeView(view: Perspective) {
++    this._perspective = view;
++    // Day and week must not offer creating records from the grid: drop TUI's grid selection
++    // there entirely (no drag box, no double-click creation), restore it in the month view.
++    this._calendar.setOptions({ gridSelection: this._gridSelectionFor(view) });
+     this._calendar.changeView(view);
+     this.updateUIAfterNavigation();
+   }
+ 
++  private _gridSelectionFor(view: Perspective): Options["gridSelection"] {
++    return view === "month" ? { enableDblClick: true, enableClick: false } : false;
++  }
++
+   // One method rather than three, because TUI's prev/next/today take no arguments and differ only
+   // by name.
+   public go(method: "prev" | "next" | "today") {
+@@ -256,7 +269,7 @@ export class CalendarWrapper extends Disposable {
      const current = cal.getDate().toDate();
      let title: string;
      if (view === "day") {
@@ -19,7 +72,7 @@ index cf746d4..a2ed981 100644
          weekday: "short", day: "numeric", month: "short", year: "numeric",
        });
      } else if (view === "week") {
-@@ -268,9 +268,10 @@ export class CalendarWrapper extends Disposable {
+@@ -268,9 +281,10 @@ export class CalendarWrapper extends Disposable {
          { day: "numeric" } :
          (sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
        const endFmt: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
@@ -32,7 +85,20 @@ index cf746d4..a2ed981 100644
      }
      this._titleDom.textContent = title;
    }
-@@ -599,7 +600,7 @@ export const cssCalendarContainer = styled("div", `
+@@ -330,6 +344,12 @@ export class CalendarWrapper extends Disposable {
+     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
+     // and all-day flag, which is all we need to seed the new row.
+     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
++      // Day and week are display-only: dragging (or double-clicking) the grid must not
++      // register a record. Only the month view creates rows from a selection.
++      if (this._perspective !== "month") {
++        cal.clearGridSelections();
++        return;
++      }
+       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
+       // so wrap them the same way _getAdjustedDate does.
+       const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);
+@@ -599,7 +619,7 @@ export const cssCalendarContainer = styled("div", `
  type CalendarThemeOption = NonNullable<Options["theme"]>;
  
  type TimeFormat = "12h" | "24h";
@@ -41,7 +107,7 @@ index cf746d4..a2ed981 100644
  
  const HOURS_PER_DAY = 24;
  
-@@ -638,18 +639,22 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
+@@ -638,18 +658,22 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
    return null;
  }
  
@@ -69,7 +135,7 @@ index cf746d4..a2ed981 100644
        return weekInfo.firstDay === 1 ? "mon" : "sun";
      }
    } catch (e) {
-@@ -658,6 +663,26 @@ function getLocaleWeekStart(): WeekStart {
+@@ -658,6 +682,26 @@ function getLocaleWeekStart(): WeekStart {
    return "sun";
  }
  
@@ -96,8 +162,35 @@ index cf746d4..a2ed981 100644
  // The time format: 24h if the browser locale formats an afternoon time without an am/pm marker,
  // otherwise 12h.
  function getLocaleTimeFormat(): TimeFormat {
+diff --git a/app/client/components/GridView.ts b/app/client/components/GridView.ts
+index a468e9119..4eac7377e 100644
+--- a/app/client/components/GridView.ts
++++ b/app/client/components/GridView.ts
+@@ -19,7 +19,7 @@ import { KoArray } from "app/client/lib/koArray";
+ import * as kd from "app/client/lib/koDom";
+ import koDomScrolly from "app/client/lib/koDomScrolly";
+ import koUtil from "app/client/lib/koUtil";
+-import { makeT } from "app/client/lib/localization";
++import { isRtlInterface, makeT } from "app/client/lib/localization";
+ import { addToSort, sortBy } from "app/client/lib/sortUtil";
+ import { PasteData } from "app/client/lib/tableUtil";
+ import * as tableUtil from "app/client/lib/tableUtil";
+@@ -1557,7 +1557,12 @@ export default class GridView extends BaseView {
+                     },
+                     dom.style("width", field.widthPx),
+                     dom.style("borderRightWidth", v.borderWidthPx),
+-                    viewCommon.makeResizable(field.width, { shouldSave: !this.isReadonly }),
++                    // In the right-to-left interface the resize handle sits on the column's left
++                    // edge, not the right one (jQuery's west handle; isFlex keeps the flex item
++                    // anchored, so only the width changes).
++                    viewCommon.makeResizable(field.width, isRtlInterface()
++                      ? { shouldSave: !this.isReadonly, handles: "w", isFlex: true }
++                      : { shouldSave: !this.isReadonly }),
+                     kd.toggleClass("selected", () => ko.unwrap(this.isColSelected.at(field._index()!)!)),
+                     dom.on("contextmenu", (ev) => {
+                     // This is a little hack to position the menu the same way as with a click
 diff --git a/app/client/lib/localization.ts b/app/client/lib/localization.ts
-index 6780082..8e0737c 100644
+index 67800820d..8e0737c7d 100644
 --- a/app/client/lib/localization.ts
 +++ b/app/client/lib/localization.ts
 @@ -1,4 +1,6 @@
@@ -152,7 +245,7 @@ index 6780082..8e0737c 100644
    const { userLocale, supportedLngs } = getGristConfig();
    const detected = userLocale ||
 diff --git a/app/client/models/DocModel.ts b/app/client/models/DocModel.ts
-index 3ac935d..bece6a7 100644
+index 3ac935d0d..bece6a72b 100644
 --- a/app/client/models/DocModel.ts
 +++ b/app/client/models/DocModel.ts
 @@ -36,6 +36,7 @@ import { KoSaveableObservable } from "app/client/models/modelUtil";
@@ -177,8 +270,138 @@ index 3ac935d..bece6a7 100644
      // An observable array of all tables, sorted by tableId, with no exclusions.
      this.allTables = this.autoDispose(this._createAllTablesArray());
  
+diff --git a/app/client/ui/PagePanels.ts b/app/client/ui/PagePanels.ts
+index c956a279f..729c3adb4 100644
+--- a/app/client/ui/PagePanels.ts
++++ b/app/client/ui/PagePanels.ts
+@@ -308,12 +308,13 @@ export function pagePanels(page: PageContents) {
+             const pinExpansion = () => {
+               pauseSavingLeft(false);
+               prepareForTransition(mainPaneDom, () => {
+-                mainPaneDom.style.marginLeft = `${leftCollapsedWidth.get() - left.panelWidth.get()}px`;
++                mainPaneDom.style.setProperty("margin-inline-start",
++                  `${leftCollapsedWidth.get() - left.panelWidth.get()}px`);
+                 leftPaneDom.style.zIndex = "2";
+                 leftOverlap.set(false);
+               });
+-              mainPaneDom.style.transition = "margin-left 0.4s";
+-              mainPaneDom.style.marginLeft = "";
++              mainPaneDom.style.transition = "margin-inline-start 0.4s";
++              mainPaneDom.style.removeProperty("margin-inline-start");
+               const watcher = new TransitionWatcher(mainPaneDom);
+               watcher.onDispose(() => {
+                 mainPaneDom.style.transition = "";
+@@ -363,7 +364,7 @@ export function pagePanels(page: PageContents) {
+             // mouse events
+             const onMouseEvt = (evt: MouseEvent) => {
+               const rect = leftPaneDom.getBoundingClientRect();
+-              isMouseInsideLeftPane = evt.clientX <= rect.right;
++              isMouseInsideLeftPane = evt.clientX >= rect.left && evt.clientX <= rect.right;
+               isMouseDragging = evt.buttons !== 0;
+               maybeStartCollapse();
+             };
+@@ -414,6 +415,7 @@ export function pagePanels(page: PageContents) {
+               cssPanelOpener(
+                 "PanelRight",
+                 cssPanelOpener.cls("-open", left.panelOpen),
++                dom.boolAttr("data-open", left.panelOpen),
+                 testId("left-opener"),
+                 cssHideForNarrowScreen.cls(""),
+               ),
+@@ -429,6 +431,7 @@ export function pagePanels(page: PageContents) {
+               cssPanelOpener(
+                 "PanelLeft",
+                 cssPanelOpener.cls("-open", right.panelOpen),
++                dom.boolAttr("data-open", right.panelOpen),
+                 testId("right-opener"),
+                 dom.cls("tour-creator-panel"),
+                 hoverTooltip(
+@@ -646,14 +649,14 @@ export const cssLeftPane = styled(cssVBox, `
+       z-index: 10;
+       top: 0;
+       bottom: ${bottomFooterHeightPx}px;
+-      left: -${240 + 15}px; /* adds an extra 15 pixels to also hide the box shadow */
++      inset-inline-start: -${240 + 15}px; /* adds an extra 15 pixels to also hide the box shadow */
+       visibility: hidden;
+       box-shadow: 10px 0 5px rgba(0, 0, 0, 0.2);
+-      transition: left 0.4s, visibility 0.4s;
+-      will-change: left;
++      transition: inset-inline-start 0.4s, visibility 0.4s;
++      will-change: inset-inline-start;
+     }
+     &-open {
+-      left: 0;
++      inset-inline-start: 0;
+       visibility: visible;
+     }
+   }
+@@ -673,7 +676,7 @@ export const cssLeftPane = styled(cssVBox, `
+     z-index: 10;
+     top: 0;
+     bottom: 0;
+-    left: 0;
++    inset-inline-start: 0;
+     min-width: unset;
+   }
+   &-dragging {
+@@ -693,7 +696,7 @@ const cssMainPane = styled(cssVBox, `
+   background-color: ${theme.mainPanelBg};
+   z-index: 1;
+   &-left-overlap {
+-    margin-left: 48px;
++    margin-inline-start: 48px;
+   }
+   @media ${mediaSmall} {
+     & {
+@@ -716,14 +719,14 @@ const cssRightPane = styled(cssVBox, `
+       z-index: 10;
+       top: 0;
+       bottom: ${bottomFooterHeightPx}px;
+-      right: -${240 + 15}px; /* adds an extra 15 pixels to also hide the box shadow */
++      inset-inline-end: -${240 + 15}px; /* adds an extra 15 pixels to also hide the box shadow */
+       box-shadow: -10px 0 5px rgba(0, 0, 0, 0.2);
+       visibility: hidden;
+-      transition: right 0.4s, visibility 0.4s;
+-      will-change: right;
++      transition: inset-inline-end 0.4s, visibility 0.4s;
++      will-change: inset-inline-end;
+     }
+     &-open {
+-      right: 0;
++      inset-inline-end: 0;
+       visibility: visible;
+     }
+   }
+@@ -793,14 +796,14 @@ const cssInnerLeftPane = styled(cssVBox, `
+       z-index: 10;
+       top: 0;
+       bottom: ${bottomFooterHeightPx}px;
+-      left: calc(-100vw - 15px);
++      inset-inline-start: calc(-100vw - 15px);
+       visibility: hidden;
+       box-shadow: 10px 0 5px rgba(0, 0, 0, 0.2);
+-      transition: left 0.4s, visibility 0.4s;
+-      will-change: left;
++      transition: inset-inline-start 0.4s, visibility 0.4s;
++      will-change: inset-inline-start;
+     }
+     &-open {
+-      left: 0;
++      inset-inline-start: 0;
+       visibility: visible;
+       width: 100vw;
+       min-width: 0;
+@@ -862,7 +865,7 @@ const cssResizeDisabledBorder = styled("div", `
+   position: absolute;
+   top: 0;
+   bottom: 0;
+-  right: -1px;
++  inset-inline-end: -1px;
+   z-index: 2;
+ `);
+ const cssPanelOpener = styled(icon, `
 diff --git a/app/client/widgets/DateEditor.ts b/app/client/widgets/DateEditor.ts
-index 49b75d2..734bf9a 100644
+index 49b75d29f..734bf9a1f 100644
 --- a/app/client/widgets/DateEditor.ts
 +++ b/app/client/widgets/DateEditor.ts
 @@ -1,9 +1,20 @@
@@ -362,7 +585,7 @@ index 49b75d2..734bf9a 100644
  
    // Attach the datepicker.
 diff --git a/app/client/widgets/DateTextBox.js b/app/client/widgets/DateTextBox.js
-index fc7ed42..d13242b 100644
+index fc7ed421c..d13242b64 100644
 --- a/app/client/widgets/DateTextBox.js
 +++ b/app/client/widgets/DateTextBox.js
 @@ -14,6 +14,10 @@ const {cssTextInput} = require("app/client/ui2018/editableLabel");
@@ -445,7 +668,7 @@ index fc7ed42..d13242b 100644
    return dom("div",
      this.buildDateConfigDom(),
 diff --git a/app/client/widgets/DateTimeEditor.ts b/app/client/widgets/DateTimeEditor.ts
-index d83abe2..d8466f0 100644
+index d83abe284..d8466f028 100644
 --- a/app/client/widgets/DateTimeEditor.ts
 +++ b/app/client/widgets/DateTimeEditor.ts
 @@ -95,6 +95,7 @@ export class DateTimeEditor extends DateEditor {
@@ -457,7 +680,7 @@ index d83abe2..d8466f0 100644
      return timestamp !== null ? timestamp :
        (date && time ? `${date} ${time}` : date || time);
 diff --git a/app/client/widgets/UserType.ts b/app/client/widgets/UserType.ts
-index 0cc95e4..fc59d06 100644
+index 0cc95e429..fc59d0656 100644
 --- a/app/client/widgets/UserType.ts
 +++ b/app/client/widgets/UserType.ts
 @@ -165,6 +165,8 @@ export const typeDefs: any = {
@@ -477,19 +700,199 @@ index 0cc95e4..fc59d06 100644
          },
        },
      },
+diff --git a/app/common/Locales.ts b/app/common/Locales.ts
+index d501c2598..1c03c1921 100644
+--- a/app/common/Locales.ts
++++ b/app/common/Locales.ts
+@@ -68,6 +68,11 @@ try {
+   });
+ }
+ 
++// The Iranian Toman is not an ISO 4217 currency, so it has no CLDR data anywhere; we add it
++// under "IRT" so it can be picked for a column (it formats like the Rial, i.e. as a Persian
++// word -- see PERSIAN_CURRENCY_LABELS in app/common/NumberFormat.ts).
++currencies = [...currencies, { code: "IRT", name: "Iranian Toman" }];
++
+ currencies = [...currencies].sort((a, b) => nativeCompare(a.code, b.code));
+ 
+ export function getCountryCode(locale: string) {
+diff --git a/app/common/NumberFormat.ts b/app/common/NumberFormat.ts
+index 7cf13ed0f..9d26ed0dc 100644
+--- a/app/common/NumberFormat.ts
++++ b/app/common/NumberFormat.ts
+@@ -38,13 +38,45 @@ export interface NumberFormatOptions extends FormatOptions {
+   currency?: string | null;
+ }
+ 
++/**
++ * Iranian currency units that Grist gives a word for rather than a symbol:
++ * - "IRR" is the Iranian Rial, whose narrow symbol in the fa data is the Arabic-script
++ *   word ریال glued to the number with an invisible mark.
++ * - "IRT" is not an ISO 4217 code at all; we use it for the Iranian Toman, which is
++ *   unknown to Intl entirely.
++ *
++ * In Persian cells the word belongs on the LEFT side of the number, separated by a single
++ * space. Intl cannot express that in an ltr paragraph, and its fa output puts the word in
++ * logical order before the number (which renders on the right in rtl pages). So for these
++ * two currencies we format the number on its own and append the label with a space; the
++ * cell's direction (see Rtl.css) and the bidirectional algorithm put the word on the left.
++ */
++export const PERSIAN_CURRENCY_LABELS: Record<string, string> = {
++  IRR: "ریال",
++  IRT: "تومان",
++};
++
++export function getPersianCurrencyLabel(currency?: string | null): string | undefined {
++  return currency ? PERSIAN_CURRENCY_LABELS[currency] : undefined;
++}
++
+ export function getCurrency(options: NumberFormatOptions, docSettings: DocumentSettings): string {
+   return options.currency || docSettings.currency || LocaleCurrency.getCurrency(docSettings.locale ?? "en-US");
+ }
+ 
+ export function buildNumberFormat(options: NumberFormatOptions, docSettings: DocumentSettings): Intl.NumberFormat {
+   const currency = getCurrency(options, docSettings);
++  const persianLabel = (options.numMode === "currency") ? getPersianCurrencyLabel(currency) : undefined;
+   const nfOptions: Intl.NumberFormatOptions = parseNumMode(options.numMode, currency);
++  if (persianLabel) {
++    // The currency word is appended by the formatter (see PERSIAN_CURRENCY_LABELS), so Intl
++    // only has to group the digits. (Kept out of parseNumMode: the number parser relies on
++    // parseNumMode's currency style to find the currency symbol it should look for.)
++    nfOptions.style = undefined;
++    nfOptions.currency = undefined;
++    nfOptions.currencyDisplay = undefined;
++    nfOptions.useGrouping = true;
++  }
+   // numSign is implemented outside of Intl.NumberFormat since the latter's similar 'currencySign'
+   // option is not well-supported, and doesn't apply to non-currency formats.
+ 
+@@ -65,6 +97,16 @@ export function buildNumberFormat(options: NumberFormatOptions, docSettings: Doc
+     nfOptions.maximumFractionDigits = clamp(10, tmp.minimumFractionDigits || 0, 20);
+   }
+ 
++  if (persianLabel &&
++      (options.decimals === undefined || options.decimals === null) &&
++      (options.maxDecimals === undefined || options.maxDecimals === null)) {
++    // Persian currency units are written without fraction digits by default (the fa CLDR data
++    // does the same for IRR, and Intl would otherwise fall back to two digits for the
++    // unknown IRT).
++    nfOptions.minimumFractionDigits = 0;
++    nfOptions.maximumFractionDigits = 0;
++  }
++
+   return new Intl.NumberFormat(docSettings.locale, nfOptions);
+ }
+ 
+diff --git a/app/common/NumberParse.ts b/app/common/NumberParse.ts
+index b68b11c48..298dda1a1 100644
+--- a/app/common/NumberParse.ts
++++ b/app/common/NumberParse.ts
+@@ -6,7 +6,7 @@
+ 
+ import { DocumentSettings } from "app/common/DocumentSettings";
+ import { getDistinctValues } from "app/common/gutil";
+-import { getCurrency, NumberFormatOptions, NumMode, parseNumMode } from "app/common/NumberFormat";
++import { getCurrency, getPersianCurrencyLabel, NumberFormatOptions, NumMode, parseNumMode } from "app/common/NumberFormat";
+ import { buildNumberFormat } from "app/common/NumberFormat";
+ 
+ import escapeRegExp from "lodash/escapeRegExp";
+@@ -55,6 +55,7 @@ export default class NumberParse {
+ 
+   // Many attributes are public for easy testing.
+   public readonly currencySymbol: string;
++  private readonly _currencySymbols: string[];
+   public readonly percentageSymbol: string;
+   public readonly digitGroupSeparator: string;
+   public readonly digitGroupSeparatorCurrency: string;
+@@ -88,7 +89,16 @@ export default class NumberParse {
+       return part?.value || "";
+     }
+ 
+-    this.currencySymbol = getPart("currency", "currency");
++    // Grist formats Iranian currency units (ریال / تومان) as a Persian word appended to
++    // the number (see PERSIAN_CURRENCY_LABELS in app/common/NumberFormat.ts). Different
++    // locales' Intl data disagree on what the IRR symbol is (fa writes ریال; other locations
++    // echo the code "IRR"), and Intl doesn't know the non-standard IRT code at all. So the
++    // parser strips BOTH: whatever Intl reports for this locale, and the Persian word Grist
++    // actually writes. The public currencySymbol prefers the word Grist writes.
++    const intlSymbol = getPart("currency", "currency");
++    const persianLabel = getPersianCurrencyLabel(currency);
++    this._currencySymbols = [...new Set([intlSymbol, persianLabel].filter((s): s is string => !!s))];
++    this.currencySymbol = persianLabel ?? intlSymbol;
+     this.percentageSymbol = getPart("percentSign", "percent");
+     this.exponentSeparator = getPart("exponentSeparator", "scientific");
+     this.minusSign = getPart("minusSign");
+@@ -144,7 +154,13 @@ export default class NumberParse {
+    */
+   public parse(value: string): { result: number, cleaned: string, options: ParsedOptions } | null {
+     // Remove characters before checking for parentheses on the ends of the string.
+-    const [value2, isCurrency] = removeSymbol(value, this.currencySymbol);
++    let value2 = value;
++    let isCurrency = false;
++    for (const symbol of this._currencySymbols) {
++      const [v, wasPresent] = removeSymbol(value2, symbol);
++      value2 = v;
++      isCurrency = isCurrency || wasPresent;
++    }
+     const [value3, isPercent] = removeSymbol(value2, this.percentageSymbol);
+ 
+     // Remove whitespace and special characters, after currency because some currencies contain spaces.
 diff --git a/app/common/ValueFormatter.ts b/app/common/ValueFormatter.ts
-index 05365ad..e4b3db7 100644
+index 05365adf2..81fd61407 100644
 --- a/app/common/ValueFormatter.ts
 +++ b/app/common/ValueFormatter.ts
-@@ -7,6 +7,7 @@ import { getReferencedTableId, isList } from "app/common/gristTypes";
+@@ -6,7 +6,8 @@ import * as gristTypes from "app/common/gristTypes";
+ import { getReferencedTableId, isList } from "app/common/gristTypes";
  import * as gutil from "app/common/gutil";
  import { isHiddenTable } from "app/common/isHiddenTable";
- import { buildNumberFormat, NumberFormatOptions } from "app/common/NumberFormat";
+-import { buildNumberFormat, NumberFormatOptions } from "app/common/NumberFormat";
++import { buildNumberFormat, getCurrency, getPersianCurrencyLabel, NumberFormatOptions } from "app/common/NumberFormat";
 +import { formatJalaliMoment, jalaliFormatOptions, shouldUseJalali } from "app/common/jalali";
  import { createParserOrFormatterArguments, ReferenceParsingOptions } from "app/common/ValueParser";
  import { GristObjCode } from "app/plugin/GristData";
  import { decodeObject, GristDateTime } from "app/plugin/objtypes";
-@@ -142,11 +143,20 @@ export interface DateFormatOptions {
+@@ -109,10 +110,17 @@ class AnyFormatter extends BaseFormatter {
+ export class NumericFormatter extends BaseFormatter {
+   private _numFormat: Intl.NumberFormat;
+   private _formatter: (val: number) => string;
++  private _currencyLabel?: string;
+ 
+   constructor(type: string, options: NumberFormatOptions, docSettings: DocumentSettings) {
+     super(type, options, docSettings);
+     this._numFormat = buildNumberFormat(options, docSettings);
++    // Iranian currency units (ریال / تومان) are rendered as a Persian word after the number,
++    // separated by a single space; the bidirectional algorithm and the cell direction
++    // (Rtl.css) put the word on the left of the number in RTL documents.
++    this._currencyLabel = (options.numMode === "currency")
++      ? getPersianCurrencyLabel(getCurrency(options, docSettings))
++      : undefined;
+     this._formatter = (options.numSign === "parens") ? this._formatParens : this._formatPlain;
+   }
+ 
+@@ -121,14 +129,19 @@ export class NumericFormatter extends BaseFormatter {
+   }
+ 
+   public _formatPlain(value: number): string {
+-    return this._numFormat.format(value);
++    return this._formatNumber(value);
+   }
+ 
+   public _formatParens(value: number): string {
+     // Surround positive numbers with spaces to align them visually to parenthesized numbers.
+     return (value >= 0) ?
+-      ` ${this._numFormat.format(value)} ` :
+-      `(${this._numFormat.format(-value)})`;
++      ` ${this._formatNumber(value)} ` :
++      `(${this._formatNumber(-value)})`;
++  }
++
++  private _formatNumber(value: number): string {
++    const formatted = this._numFormat.format(value);
++    return this._currencyLabel ? `${formatted} ${this._currencyLabel}` : formatted;
+   }
+ }
+ 
+@@ -142,11 +155,20 @@ export interface DateFormatOptions {
    dateFormat?: string;
  }
  
@@ -511,7 +914,7 @@ index 05365ad..e4b3db7 100644
      super(type, widgetOpts, docSettings);
      // Allow encoded dates/datetimes ([d, number] or [D, number, timezone])
      // which are found in formula columns of type Any,
-@@ -165,6 +175,10 @@ class DateFormatter extends BaseFormatter {
+@@ -165,6 +187,10 @@ class DateFormatter extends BaseFormatter {
      );
      this._dateTimeFormat = widgetOpts.dateFormat || "YYYY-MM-DD";
      this._timezone = timezone;
@@ -522,7 +925,7 @@ index 05365ad..e4b3db7 100644
    }
  
    public format(value: any): string {
-@@ -182,6 +196,12 @@ class DateFormatter extends BaseFormatter {
+@@ -182,6 +208,12 @@ class DateFormatter extends BaseFormatter {
      // Now `value` is a number
  
      const time = moment.tz(value * 1000, timezone);
@@ -536,7 +939,7 @@ index 05365ad..e4b3db7 100644
    }
  }
 diff --git a/app/common/WidgetOptions.ts b/app/common/WidgetOptions.ts
-index dc0dc9f..c835909 100644
+index dc0dc9f09..c83590920 100644
 --- a/app/common/WidgetOptions.ts
 +++ b/app/common/WidgetOptions.ts
 @@ -6,6 +6,8 @@ export interface WidgetOptions extends NumberFormatOptions {
@@ -549,7 +952,7 @@ index dc0dc9f..c835909 100644
    choices?: string[];
  }
 diff --git a/app/common/parseDate.ts b/app/common/parseDate.ts
-index 4543c09..d6757a7 100644
+index 4543c09b5..d6757a7af 100644
 --- a/app/common/parseDate.ts
 +++ b/app/common/parseDate.ts
 @@ -1,4 +1,5 @@
@@ -611,7 +1014,7 @@ index 4543c09..d6757a7 100644
      const m = moment.tz(cleanDate, format, true, timezone);
      if (m.isValid()) {
 diff --git a/app/server/lib/sendAppPage.ts b/app/server/lib/sendAppPage.ts
-index cd4e912..e1e120a 100644
+index cd4e91262..756c48eb4 100644
 --- a/app/server/lib/sendAppPage.ts
 +++ b/app/server/lib/sendAppPage.ts
 @@ -16,6 +16,8 @@ import {
@@ -623,7 +1026,25 @@ index cd4e912..e1e120a 100644
  import { getTagManagerSnippet } from "app/common/tagManager";
  import { Document } from "app/common/UserAPI";
  import { SUPPORT_EMAIL } from "app/gen-server/lib/homedb/HomeDBManager";
-@@ -241,6 +243,7 @@ export function makeSendAppPage({ server, staticDir, tag, testLogin, baseDomain
+@@ -102,8 +104,15 @@ export async function redactActivation(
+ 
+ export function makeGristConfig(options: MakeGristConfigOptions): GristLoadConfig {
+   const { homeUrl, extra, baseDomain, req, server } = options;
+-  // .invalid is a TLD the IETF promises will never exist.
+-  const pluginUrl = process.env.APP_UNTRUSTED_URL || "http://plugins.invalid";
++  // .invalid is a TLD the IETF promises will never exist. When plugins are trusted they are
++  // served from the home origin itself (FlexServer.finalizePlugins does the same), so the boot
++  // page must advertise that origin instead of plugins.invalid.
++  // The client interpolates the origin straight into iframe URLs and appends a port when
++  // the URL has no explicit one, so a trailing slash would corrupt them.
++  const trustedHome = homeUrl?.replace(/\/+$/, "");
++  const pluginUrl = process.env.APP_UNTRUSTED_URL ||
++    (isAffirmative(process.env.GRIST_TRUST_PLUGINS) ? trustedHome : undefined) ||
++    "http://plugins.invalid";
+   const pathOnly = (process.env.GRIST_ORG_IN_PATH === "true") ||
+     (homeUrl && new URL(homeUrl).hostname === "localhost") || false;
+   const mreq = req as RequestWithOrg | undefined;
+@@ -241,6 +250,7 @@ export function makeSendAppPage({ server, staticDir, tag, testLogin, baseDomain
          ).join("\n"),
        ).join("\n");
      const content = replaceLiterals(fileContent, {
@@ -631,7 +1052,7 @@ index cd4e912..e1e120a 100644
        "<!-- INSERT WARNING -->": warning,
        "<!-- INSERT TITLE -->": getDocName(config) ?? escapeExpression(translate(req, "Loading...")),
        "<!-- INSERT META -->": getPageMetadataHtmlSnippet(req, config),
-@@ -261,6 +264,38 @@ export function makeSendAppPage({ server, staticDir, tag, testLogin, baseDomain
+@@ -261,6 +271,38 @@ export function makeSendAppPage({ server, staticDir, tag, testLogin, baseDomain
    };
  }
  
@@ -671,7 +1092,7 @@ index cd4e912..e1e120a 100644
    server: GristServer;
    pagePath: string;
 diff --git a/assets/locales/fa.client.json b/assets/locales/fa.client.json
-index 058b342..413d6d8 100644
+index 058b3425d..413d6d84f 100644
 --- a/assets/locales/fa.client.json
 +++ b/assets/locales/fa.client.json
 @@ -1,18 +1,31 @@
@@ -2533,7 +2954,7 @@ index 058b342..413d6d8 100644
 +}
 \ No newline at end of file
 diff --git a/assets/locales/fa.server.json b/assets/locales/fa.server.json
-index 0967ef4..59b3595 100644
+index 0967ef424..59b35952b 100644
 --- a/assets/locales/fa.server.json
 +++ b/assets/locales/fa.server.json
 @@ -1 +1,25 @@
@@ -2564,8 +2985,35 @@ index 0967ef4..59b3595 100644
 +  }
 +}
 \ No newline at end of file
+diff --git a/stubs/app/server/server.ts b/stubs/app/server/server.ts
+index 92ea11458..25736183f 100644
+--- a/stubs/app/server/server.ts
++++ b/stubs/app/server/server.ts
+@@ -7,7 +7,6 @@
+ import "app/server/lib/lockdown";
+ 
+ import { normalizeEmail } from "app/common/emails";
+-import { commonUrls } from "app/common/gristUrls";
+ import { ActivationsManager } from "app/gen-server/lib/ActivationsManager";
+ import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
+ import { appSettings } from "app/server/lib/AppSettings";
+@@ -35,7 +34,13 @@ if (!process.env.GRIST_SINGLE_ORG) {
+ 
+ setDefaultEnv("GRIST_UI_FEATURES",
+   "helpCenter,billing,templates,multiSite,multiAccounts,importFromAirtable,sendToDrive,createSite,supportGrist,themes");
+-setDefaultEnv("GRIST_WIDGET_LIST_URL", commonUrls.gristLabsWidgetRepository);
++// Persian builds do not default the widget list to the Grist Labs manifest on github.com:
++// it is unreachable from networks without access to it, and every call to /api/widgets failed
++// with a 500, which is what made "add a custom widget" show an error. The Iranian-market
++// deployment ships the gristwidgets.com catalog vendored as a built-in plugin instead (see
++// plugins/grist-widget-sdk), so the gallery works offline. Set GRIST_WIDGET_LIST_URL
++// explicitly to opt back into a remote catalog.
++// setDefaultEnv("GRIST_WIDGET_LIST_URL", commonUrls.gristLabsWidgetRepository);
+ 
+ // It's important that this comes after the setDefaultEnv calls above. MergedServer reads
+ // some env vars at import time, including GRIST_WIDGET_LIST_URL.
 diff --git a/test/server/lib/sendAppPage.ts b/test/server/lib/sendAppPage.ts
-index 73c827d..107a7d5 100644
+index 73c827d43..107a7d5f8 100644
 --- a/test/server/lib/sendAppPage.ts
 +++ b/test/server/lib/sendAppPage.ts
 @@ -1,9 +1,49 @@

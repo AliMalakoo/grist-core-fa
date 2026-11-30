@@ -6,7 +6,7 @@ import * as gristTypes from "app/common/gristTypes";
 import { getReferencedTableId, isList } from "app/common/gristTypes";
 import * as gutil from "app/common/gutil";
 import { isHiddenTable } from "app/common/isHiddenTable";
-import { buildNumberFormat, NumberFormatOptions } from "app/common/NumberFormat";
+import { buildNumberFormat, getCurrency, getPersianCurrencyLabel, NumberFormatOptions } from "app/common/NumberFormat";
 import { formatJalaliMoment, jalaliFormatOptions, shouldUseJalali } from "app/common/jalali";
 import { createParserOrFormatterArguments, ReferenceParsingOptions } from "app/common/ValueParser";
 import { GristObjCode } from "app/plugin/GristData";
@@ -110,10 +110,17 @@ class AnyFormatter extends BaseFormatter {
 export class NumericFormatter extends BaseFormatter {
   private _numFormat: Intl.NumberFormat;
   private _formatter: (val: number) => string;
+  private _currencyLabel?: string;
 
   constructor(type: string, options: NumberFormatOptions, docSettings: DocumentSettings) {
     super(type, options, docSettings);
     this._numFormat = buildNumberFormat(options, docSettings);
+    // Iranian currency units (ریال / تومان) are rendered as a Persian word after the number,
+    // separated by a single space; the bidirectional algorithm and the cell direction
+    // (Rtl.css) put the word on the left of the number in RTL documents.
+    this._currencyLabel = (options.numMode === "currency")
+      ? getPersianCurrencyLabel(getCurrency(options, docSettings))
+      : undefined;
     this._formatter = (options.numSign === "parens") ? this._formatParens : this._formatPlain;
   }
 
@@ -122,14 +129,19 @@ export class NumericFormatter extends BaseFormatter {
   }
 
   public _formatPlain(value: number): string {
-    return this._numFormat.format(value);
+    return this._formatNumber(value);
   }
 
   public _formatParens(value: number): string {
     // Surround positive numbers with spaces to align them visually to parenthesized numbers.
     return (value >= 0) ?
-      ` ${this._numFormat.format(value)} ` :
-      `(${this._numFormat.format(-value)})`;
+      ` ${this._formatNumber(value)} ` :
+      `(${this._formatNumber(-value)})`;
+  }
+
+  private _formatNumber(value: number): string {
+    const formatted = this._numFormat.format(value);
+    return this._currencyLabel ? `${formatted} ${this._currencyLabel}` : formatted;
   }
 }
 

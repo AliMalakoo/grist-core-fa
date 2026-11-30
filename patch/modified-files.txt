@@ -12,3 +12,9 @@ app/server/lib/sendAppPage.ts
 assets/locales/fa.client.json
 assets/locales/fa.server.json
 test/server/lib/sendAppPage.ts
+app/client/components/GridView.ts
+app/client/ui/PagePanels.ts
+app/common/Locales.ts
+app/common/NumberFormat.ts
+app/common/NumberParse.ts
+stubs/app/server/server.ts

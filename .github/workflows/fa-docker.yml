@@ -64,6 +64,8 @@ jobs:
           grep -q 'html\[dir="rtl"\]' /grist/static/bundle.css && echo "rtl rules in bundle.css ok"
           test -f /grist/assets/locales/fa.client.json && echo "fa catalogue            ok"
           grep -q jalali /grist/_build/app/common/ValueFormatter.js && echo "ValueFormatter hook     ok"
+          test -f /grist/plugins/grist-widget-sdk/manifest.yml && echo "offline widget gallery   ok"
+          grep -q "Iranian Toman" /grist/_build/app/common/Locales.js && echo "IRT currency catalogue   ok"
           EOS
           docker run --rm -v /tmp/checks.sh:/checks.sh:ro --entrypoint sh grist-fa-ci /checks.sh
 
@@ -100,6 +102,10 @@ jobs:
           echo "--- <html ...> when asked in Persian ---"
           curl -sL -H 'Accept-Language: fa' http://localhost:8484/ | grep -o '<html[^>]*>' | head -1 || true
           if [ -z "$ok" ]; then echo "--- server log ---"; docker logs grist-fa-check; exit 1; fi
+          echo "--- bundled widgets endpoint (boot login first) ---"
+          curl -fs -X POST -H 'Content-Type: application/json' -c /tmp/cj -d "{\"bootKey\":\"ci-boot-key\",\"adminEmail\":\"ci@example.com\"}" http://localhost:8484/boot/login -o /dev/null -w "boot login: %{http_code}\n"
+          curl -fs -b /tmp/cj http://localhost:8484/api/widgets -o /tmp/widgets.json -w "widgets: %{http_code}\n"
+          grep -c 'attachment-viewer' /tmp/widgets.json && echo "gallery lists bundled widgets ok" 
 
       - name: Tear down the container and drop the image
         if: always()

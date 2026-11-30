@@ -64,6 +64,9 @@ export class CalendarWrapper extends Disposable {
   }
 
   private _calendar: Calendar;
+  // The view the calendar is showing. Day and week are display-only: the grid there shows the
+  // records that exist and never creates one on a drag (see _gridSelectionFor).
+  private _perspective: Perspective;
 
   // The row drawn with the selection accent, if any. TUI has no idea of a selected event and
   // redrawing one would drop the accent, so every draw puts it back from here.
@@ -92,6 +95,7 @@ export class CalendarWrapper extends Disposable {
     perspective: Perspective,
   ) {
     super();
+    this._perspective = perspective;
     const startDayOfWeek = weekStartToIndex(this._weekStart);
     this._calendar = new Ctor(this._container, {
       week: { taskView: false, startDayOfWeek },
@@ -102,10 +106,11 @@ export class CalendarWrapper extends Disposable {
       theme: this._calendarTheme(),
       useFormPopup: false,      // we never use TUI's create/edit form; see the selectDateTime handler
       useDetailPopup: false,    // we open Grist's Record Card on double-click instead
-      // Double-click an empty cell to create an event. With useFormPopup off, TUI emits
-      // selectDateTime directly (no popup): we add the Grist row for the dragged range and open
-      // Grist's Record Card on it. Double-click an existing event also opens the Record Card.
-      gridSelection: { enableDblClick: true, enableClick: false },
+      // Double-click an empty cell creates an event in the month view only. With useFormPopup off,
+      // TUI emits selectDateTime directly (no popup): we add the Grist row for the dragged range and
+      // open Grist's Record Card on it. Double-click an existing event also opens the Record Card.
+      // Day and week are display-only: no selection box, no creation, just the records that exist.
+      gridSelection: this._gridSelectionFor(perspective),
       template: this._timeTemplates(),
       calendars: [{
         id: CALENDAR_NAME,
@@ -163,8 +168,16 @@ export class CalendarWrapper extends Disposable {
   public setReadOnly(isReadOnly: boolean) { this._calendar.setOptions({ isReadOnly }); }
 
   public changeView(view: Perspective) {
+    this._perspective = view;
+    // Day and week must not offer creating records from the grid: drop TUI's grid selection
+    // there entirely (no drag box, no double-click creation), restore it in the month view.
+    this._calendar.setOptions({ gridSelection: this._gridSelectionFor(view) });
     this._calendar.changeView(view);
     this.updateUIAfterNavigation();
+  }
+
+  private _gridSelectionFor(view: Perspective): Options["gridSelection"] {
+    return view === "month" ? { enableDblClick: true, enableClick: false } : false;
   }
 
   // One method rather than three, because TUI's prev/next/today take no arguments and differ only
@@ -331,6 +344,12 @@ export class CalendarWrapper extends Disposable {
     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
     // and all-day flag, which is all we need to seed the new row.
     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
+      // Day and week are display-only: dragging (or double-clicking) the grid must not
+      // register a record. Only the month view creates rows from a selection.
+      if (this._perspective !== "month") {
+        cal.clearGridSelections();
+        return;
+      }
       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
       // so wrap them the same way _getAdjustedDate does.
       const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);
