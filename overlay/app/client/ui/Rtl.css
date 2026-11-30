@@ -323,6 +323,31 @@ html[dir="rtl"] [style*="--icon-PanelRight"][data-open] {
   transform: none;
 }
 
+/*
+ * The collapsed navigation strip docks on the inline-start edge (the right edge in RTL), and
+ * when it expands on hover (-overlap) it must open on that same edge rather than jump to the
+ * opposite side of the window. Upstream anchors with inset-inline-start, which already means
+ * "right" in RTL -- but pin the physical anchor explicitly, so the flyout stays pinned to the
+ * strip's own side even if something above it in the cascade (an embedding host page, a global
+ * direction override, or a browser resolving logical properties differently) disturbs that.
+ * The classes are stable: .test-left-panel comes from testId("left-panel") in PagePanels.ts,
+ * and -overlap is added whenever the panel expands on hover.
+ */
+html[dir="rtl"] .test-left-panel.-overlap {
+  left: auto;
+  right: 0;
+}
+
+@media (max-width: 767.98px) {
+  html[dir="rtl"] .test-left-panel {
+    left: auto;
+    right: -255px; /* same offset as inset-inline-start in upstream's mediaSmall rule, spelled out */
+  }
+  html[dir="rtl"] .test-left-panel.-open {
+    right: 0;
+  }
+}
+
 /* ------------------------------------------------------------------------- *
  * 6. Numbers and digits
  * ------------------------------------------------------------------------- */
