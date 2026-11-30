@@ -325,15 +325,17 @@ html[dir="rtl"] [style*="--icon-PanelRight"][data-open] {
 
 /*
  * The collapsed navigation strip docks on the inline-start edge (the right edge in RTL), and
- * when it expands on hover (-overlap) it must open on that same edge rather than jump to the
- * opposite side of the window. Upstream anchors with inset-inline-start, which already means
- * "right" in RTL -- but pin the physical anchor explicitly, so the flyout stays pinned to the
- * strip's own side even if something above it in the cascade (an embedding host page, a global
- * direction override, or a browser resolving logical properties differently) disturbs that.
- * The classes are stable: .test-left-panel comes from testId("left-panel") in PagePanels.ts,
- * and -overlap is added whenever the panel expands on hover.
+ * when it expands on hover it must open on that same edge rather than jump to the opposite side
+ * of the window. Upstream anchors with inset-inline-start, which already means "right" in RTL --
+ * pin the physical anchor explicitly, so the flyout stays pinned to the strip's own side even if
+ * something above it in the cascade (an embedding host page, a global direction override, or a
+ * browser resolving logical properties differently) disturbs that.
+ *
+ * The generated styled() class names are not stable, so match the state suffix with an attribute
+ * substring selector: .test-left-panel comes from testId("left-panel") in PagePanels.ts, and
+ * cls("-overlap"/"-open", ...) appends a "-overlap"/"-open" suffix to the generated class token.
  */
-html[dir="rtl"] .test-left-panel.-overlap {
+html[dir="rtl"] .test-left-panel[class*="-overlap"] {
   left: auto;
   right: 0;
 }
@@ -343,8 +345,10 @@ html[dir="rtl"] .test-left-panel.-overlap {
     left: auto;
     right: -255px; /* same offset as inset-inline-start in upstream's mediaSmall rule, spelled out */
   }
-  html[dir="rtl"] .test-left-panel.-open {
+  html[dir="rtl"] .test-left-panel[class*="-open"] {
+    left: auto;
     right: 0;
+    visibility: visible;
   }
 }
 
