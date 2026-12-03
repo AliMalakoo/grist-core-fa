@@ -1,5 +1,5 @@
 diff --git a/app/client/components/CalendarWrapper.ts b/app/client/components/CalendarWrapper.ts
-index cf746d4..a2ed981 100644
+index cf746d44e..aaf914ccb 100644
 --- a/app/client/components/CalendarWrapper.ts
 +++ b/app/client/components/CalendarWrapper.ts
 @@ -1,6 +1,6 @@
@@ -10,7 +10,53 @@ index cf746d4..a2ed981 100644
  import { theme } from "app/client/ui2018/cssVars";
  import { ColumnsToMap } from "app/plugin/CustomSectionAPI";
  
-@@ -256,7 +256,7 @@ export class CalendarWrapper extends Disposable {
+@@ -79,6 +79,11 @@ export class CalendarWrapper extends Disposable {
+   // The last all-day-only value we sent to TUI, so we only call setOptions when it really changes.
+   private _appliedAllDayOnly: boolean | null = null;
+ 
++  // The read-only flag that comes from the document/host side. Day and week views add a
++  // read-only flag of their own on top of it (see _applyReadOnly); month view is never
++  // read-only because of the view itself.
++  private _docReadOnly = false;
++
+   // How many events each day of Day/Week could not show, keyed as in CalendarRenderer's dayKey.
+   // Kept because TUI redraws the headers these are written into; see _paintHiddenCounts.
+   private _hiddenPerDay = new Map<string, number>();
+@@ -92,13 +97,16 @@ export class CalendarWrapper extends Disposable {
+     perspective: Perspective,
+   ) {
+     super();
++    this._docReadOnly = this._host.isReadOnly();
+     const startDayOfWeek = weekStartToIndex(this._weekStart);
+     this._calendar = new Ctor(this._container, {
+       week: { taskView: false, startDayOfWeek },
+       month: { startDayOfWeek },
+       usageStatistics: false,   // never phone home to Google Analytics
+       defaultView: perspective,
+-      isReadOnly: this._host.isReadOnly(),
++      // Day and week start out display-only (no drag-to-create, no drag-to-move, no resize);
++      // month view keeps the editing behaviour. See _applyReadOnly.
++      isReadOnly: this._docReadOnly || perspective !== "month",
+       theme: this._calendarTheme(),
+       useFormPopup: false,      // we never use TUI's create/edit form; see the selectDateTime handler
+       useDetailPopup: false,    // we open Grist's Record Card on double-click instead
+@@ -160,10 +168,14 @@ export class CalendarWrapper extends Disposable {
+ 
+   public setTheme() { this._calendar.setTheme(this._calendarTheme()); }
+ 
+-  public setReadOnly(isReadOnly: boolean) { this._calendar.setOptions({ isReadOnly }); }
++  public setReadOnly(isReadOnly: boolean) {
++    this._docReadOnly = isReadOnly;
++    this._applyReadOnly();
++  }
+ 
+   public changeView(view: Perspective) {
+     this._calendar.changeView(view);
++    this._applyReadOnly();
+     this.updateUIAfterNavigation();
+   }
+ 
+@@ -256,7 +268,7 @@ export class CalendarWrapper extends Disposable {
      const current = cal.getDate().toDate();
      let title: string;
      if (view === "day") {
@@ -19,7 +65,7 @@ index cf746d4..a2ed981 100644
          weekday: "short", day: "numeric", month: "short", year: "numeric",
        });
      } else if (view === "week") {
-@@ -268,9 +268,10 @@ export class CalendarWrapper extends Disposable {
+@@ -268,9 +280,10 @@ export class CalendarWrapper extends Disposable {
          { day: "numeric" } :
          (sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
        const endFmt: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
@@ -32,7 +78,52 @@ index cf746d4..a2ed981 100644
      }
      this._titleDom.textContent = title;
    }
-@@ -599,7 +600,7 @@ export const cssCalendarContainer = styled("div", `
+@@ -301,6 +314,21 @@ export class CalendarWrapper extends Disposable {
+     if (this._selectedId !== null) { this._paint(this._selectedId, true); }
+   }
+ 
++  /**
++   * Day and week views are display-only: they show the events and their date/time details and
++   * nothing else. TUI's read-only mode is what enforces that -- it refuses to start a grid
++   * selection (so no drag-to-create and no double-click selection), and refuses to move or
++   * resize events -- while clicks on events keep firing, so selecting a row still works.
++   * Month view is the editing view and stays interactive unless the document itself is
++   * read-only. The flag is recomputed on every view change, so switching day/week/month
++   * re-applies the right one.
++   */
++  private _applyReadOnly() {
++    this._calendar.setOptions({
++      isReadOnly: this._docReadOnly || this._calendar.getViewName() !== "month",
++    });
++  }
++
+   private _wireEvents() {
+     const cal = this._calendar;
+ 
+@@ -323,13 +351,21 @@ export class CalendarWrapper extends Disposable {
+       this._host.onOpen(rowId);
+     });
+ 
+-    // Drag on empty grid space to create: add the Grist row for the dragged range, then open
++    // Drag on empty grid space to create (month view only -- day and week are display-only, see
++    // _applyReadOnly): add the Grist row for the dragged range, then open
+     // Grist's Record Card on it (the same editor double-clicking an event opens) so the user fills
+     // in the rest. Only the create path opens the card; drag/resize of an existing event doesn't.
+     // With the form popup off, TUI fires `selectDateTime` (not `beforeCreateEvent`, which only comes
+     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
+     // and all-day flag, which is all we need to seed the new row.
+     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
++      // Day and week must never create a row: they only show events. TUI's read-only mode already
++      // stops a drag from starting there, and this guard covers any path that still reports a
++      // selection (e.g. a double-click), so creation cannot slip through either way.
++      if (this._calendar.getViewName() !== "month") {
++        cal.clearGridSelections();
++        return;
++      }
+       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
+       // so wrap them the same way _getAdjustedDate does.
+       const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);
+@@ -599,7 +635,7 @@ export const cssCalendarContainer = styled("div", `
  type CalendarThemeOption = NonNullable<Options["theme"]>;
  
  type TimeFormat = "12h" | "24h";
@@ -41,7 +132,7 @@ index cf746d4..a2ed981 100644
  
  const HOURS_PER_DAY = 24;
  
-@@ -638,18 +639,22 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
+@@ -638,18 +674,22 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
    return null;
  }
  
@@ -69,7 +160,7 @@ index cf746d4..a2ed981 100644
        return weekInfo.firstDay === 1 ? "mon" : "sun";
      }
    } catch (e) {
-@@ -658,6 +663,26 @@ function getLocaleWeekStart(): WeekStart {
+@@ -658,6 +698,26 @@ function getLocaleWeekStart(): WeekStart {
    return "sun";
  }
  
@@ -97,7 +188,7 @@ index cf746d4..a2ed981 100644
  // otherwise 12h.
  function getLocaleTimeFormat(): TimeFormat {
 diff --git a/app/client/lib/localization.ts b/app/client/lib/localization.ts
-index 6780082..8e0737c 100644
+index 67800820d..8e0737c7d 100644
 --- a/app/client/lib/localization.ts
 +++ b/app/client/lib/localization.ts
 @@ -1,4 +1,6 @@
@@ -152,7 +243,7 @@ index 6780082..8e0737c 100644
    const { userLocale, supportedLngs } = getGristConfig();
    const detected = userLocale ||
 diff --git a/app/client/models/DocModel.ts b/app/client/models/DocModel.ts
-index 3ac935d..bece6a7 100644
+index 3ac935d0d..bece6a72b 100644
 --- a/app/client/models/DocModel.ts
 +++ b/app/client/models/DocModel.ts
 @@ -36,6 +36,7 @@ import { KoSaveableObservable } from "app/client/models/modelUtil";
@@ -177,27 +268,115 @@ index 3ac935d..bece6a7 100644
      // An observable array of all tables, sorted by tableId, with no exclusions.
      this.allTables = this.autoDispose(this._createAllTablesArray());
  
+diff --git a/app/client/ui/CalendarConfigModal.ts b/app/client/ui/CalendarConfigModal.ts
+index 33e1db0b8..5eda3b50a 100644
+--- a/app/client/ui/CalendarConfigModal.ts
++++ b/app/client/ui/CalendarConfigModal.ts
+@@ -12,6 +12,7 @@ import { ColumnToMapImpl } from "app/common/ColumnToMap";
+ import { isDateOnlyType } from "app/common/gristTypes";
+ 
+ import { Computed, dom, Observable, styled, UseCB } from "grainjs";
++import moment from "moment-timezone";
+ 
+ const t = makeT("CalendarConfigModal");
+ const testId = makeTestId("test-calendar-setup-");
+@@ -133,7 +134,15 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+       // A bare "DateTime" makes the engine default to America/New_York; created columns must carry
+       // the doc timezone (same convention as TypeConversion.addColTypeSuffix) so the grid, formulas
+       // and exports agree with what the calendar renders.
+-      const dateType = mode === "date" ? "Date" : `DateTime:${gristDoc.docInfo.timezone.peek()}`;
++      //
++      // The doc timezone can be missing: _grist_DocInfo.timezone defaults to the empty string for
++      // documents whose row was never filled in, and an empty (or invented) zone would create a
++      // "DateTime:" column of a broken type -- its dates and times then render wrong in the grid
++      // and in this very calendar, which is the date-and-time trouble this setup dialog must not
++      // cause. Fall back to UTC so a created date+time column is always a valid, well-defined type.
++      const docTz = gristDoc.docInfo.timezone.peek();
++      const tz = (docTz && moment.tz.zone(docTz)) ? docTz : "UTC";
++      const dateType = mode === "date" ? "Date" : `DateTime:${tz}`;
+       // insertColumn passes nestInActiveBundle:true, so with this outer bundle active each new
+       // column folds into the single "Configure calendar" action. One undo then backs out the
+       // columns, the mapping and the view together, and a failed mapping write leaves no orphans.
+diff --git a/app/client/ui2018/ColorSelect.ts b/app/client/ui2018/ColorSelect.ts
+index 533ac37ff..7d33fbf0c 100644
+--- a/app/client/ui2018/ColorSelect.ts
++++ b/app/client/ui2018/ColorSelect.ts
+@@ -1,4 +1,5 @@
+ import { makeT } from "app/client/lib/localization";
++import { attachAnchoredPopup, PopupControlLike } from "app/client/ui2018/AnchoredPopup";
+ import { basicButton, primaryButton } from "app/client/ui2018/buttons";
+ import { isLight, swatches } from "app/client/ui2018/ColorPalette";
+ import { testId, theme, vars } from "app/client/ui2018/cssVars";
+@@ -10,7 +11,6 @@ import { cssSelectBtn } from "app/client/ui2018/select";
+ import { isValidHex } from "app/common/gutil";
+ 
+ import { BindableValue, Computed, Disposable, dom, DomElementArg, Observable, onKeyDown, styled } from "grainjs";
+-import { defaultMenuOptions, IOpenController, setPopupToCreateDom } from "popweasel";
+ 
+ const t = makeT("ColorSelect");
+ 
+@@ -100,11 +100,14 @@ export function colorSelect(
+     testId("color-select"),
+   );
+ 
+-  const domCreator = (ctl: IOpenController) => {
++  const domCreator = (ctl: PopupControlLike) => {
+     onOpen?.();
+     return buildColorPicker(ctl, { styleOptions, onSave, onRevert });
+   };
+-  setPopupToCreateDom(selectBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
++  // Not popweasel/popper: see app/client/ui2018/AnchoredPopup.ts for why the color palettes are
++  // placed by hand (right-to-left documents misplaced the popper-based popup, and its absolute
++  // box disturbed the layout of the panel it was opened from).
++  attachAnchoredPopup(selectBtn, domCreator);
+ 
+   return selectBtn;
+ }
+@@ -139,9 +142,9 @@ export function colorButton(options: ColorButtonOptions): Element {
+     testId("color-button"),
+   );
+ 
+-  const domCreator = (ctl: IOpenController) =>
++  const domCreator = (ctl: PopupControlLike) =>
+     buildColorPicker(ctl, colorPickerOptions, colorPickerDomArgs);
+-  setPopupToCreateDom(iconBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
++  attachAnchoredPopup(iconBtn, domCreator);
+ 
+   return iconBtn;
+ }
+@@ -154,7 +157,10 @@ interface ColorPickerOptions {
+ }
+ 
+ export function buildColorPicker(
+-  ctl: IOpenController,
++  // Typed by the surface this function actually uses (close + onDispose), so both our own
++  // AnchoredPopup control and popweasel's IOpenController -- which RenameDocModal still passes --
++  // are accepted.
++  ctl: PopupControlLike,
+   options: ColorPickerOptions,
+   ...domArgs: DomElementArg[]
+ ): Element {
 diff --git a/app/client/widgets/DateEditor.ts b/app/client/widgets/DateEditor.ts
-index 49b75d2..734bf9a 100644
+index 49b75d29f..e251a8063 100644
 --- a/app/client/widgets/DateEditor.ts
 +++ b/app/client/widgets/DateEditor.ts
 @@ -1,9 +1,20 @@
  import { CommandGroup, createGroup } from "app/client/components/commands";
  import { loadScript } from "app/client/lib/loadScript";
  import { detectCurrentLang } from "app/client/lib/localization";
-+import { JalaliPickerOptions, buildJalaliPicker } from "app/client/ui/JalaliDatePicker";
++import { buildJalaliPicker, JalaliPickerOptions } from "app/client/ui/JalaliDatePicker";
  import { FieldOptions } from "app/client/widgets/NewBaseEditor";
  import { NTextEditor } from "app/client/widgets/NTextEditor";
  import { CellValue } from "app/common/DocActions";
 +import {
 +  formatJalaliDatePart,
-+  gregorianToJalali,
 +  formatJalaliMoment,
++  gregorianToJalali,
++  JalaliDate,
 +  jalaliFormatOptions,
 +  jalaliWeekdayIndex,
-+  JalaliDate,
-+  splitDateFormat,
 +  shouldUseJalali,
++  splitDateFormat,
 +} from "app/common/jalali";
  import { parseDate, TWO_DIGIT_YEAR_THRESHOLD } from "app/common/parseDate";
  
@@ -263,7 +442,7 @@ index 49b75d2..734bf9a 100644
      });
      return timestamp !== null ? timestamp : this.textInput.value;
    }
-@@ -76,22 +101,94 @@ export class DateEditor extends NTextEditor {
+@@ -76,22 +101,114 @@ export class DateEditor extends NTextEditor {
    // Moment value formatting helper.
    protected formatValue(value: CellValue, formatString: string | undefined, shouldFallBackToValue: boolean) {
      if (typeof value === "number" && formatString) {
@@ -311,16 +490,30 @@ index 49b75d2..734bf9a 100644
 +   * so the time zone and time of day keep being the editor's business rather than the calendar's.
 +   */
 +  private _attachJalaliPicker() {
++    // Never stack two calendars: a previous one (e.g. from an editor instance that was replaced
++    // mid-edit) must go before a new one appears.
++    this._closeJalaliPicker();
 +    const options: JalaliPickerOptions = {
 +      initial: this._currentJalaliDate(),
 +      persianDigits: true,
 +      onPick: (j: JalaliDate) => {
-+        this.textInput.value = this._formatJalali(j);
++        // Remove the calendar *first*: picking a day must always take the menu off the screen,
++        // whatever happens to the steps that follow. Formatting or saving the value can fail
++        // (odd column format, disposed editor); that must not leave a frozen calendar behind,
++        // nor let the exception escape into the global error dialog.
++        this._closeJalaliPicker();
++        try {
++          this.textInput.value = this._formatJalali(j);
++          this.textInput.focus();
++          this.onInput();
++        } catch (e) {
++          console.error("Jalali picker: failed to apply the picked date", e);
++        }
++      },
++      onClose: () => {
 +        this._closeJalaliPicker();
 +        this.textInput.focus();
-+        this.onInput();
 +      },
-+      onClose: () => { this._closeJalaliPicker(); this.textInput.focus(); },
 +    };
 +    const picker = buildJalaliPicker(options);
 +    picker.classList.add("clipboard_allow_focus");
@@ -336,12 +529,18 @@ index 49b75d2..734bf9a 100644
 +      this._jalaliPicker.remove();
 +      this._jalaliPicker = null;
 +    }
++    // Defensive sweep: drop any calendar root left inside this editor's DOM (a calendar whose
++    // owner was replaced without disposing it would otherwise stay on screen forever).
++    const root = this.getDom() || this.cellEditorDiv;
++    if (root) {
++      root.querySelectorAll(".jjp-picker-root").forEach(el => el.remove());
++    }
 +  }
 +
 +  /** Formats a Jalali date with this column's own format, e.g. "۱۴۰۵-۰۹-۰۶". */
 +  private _formatJalali(j: JalaliDate): string {
 +    const weekday = jalaliWeekdayIndex(j.jy, j.jm, j.jd);
-+    const {date} = splitDateFormat(this.safeFormat);
++    const { date } = splitDateFormat(this.safeFormat);
 +    return formatJalaliDatePart(j, weekday, date, jalaliFormatOptions());
 +  }
 +
@@ -354,7 +553,7 @@ index 49b75d2..734bf9a 100644
      }
 +    const text = this.textInput.value;
 +    if (!text) { return null; }
-+    const timestamp = parseDate(text, {dateFormat: this.safeFormat, timezone: this.timezone, jalali: true});
++    const timestamp = parseDate(text, { dateFormat: this.safeFormat, timezone: this.timezone, jalali: true });
 +    if (timestamp === null) { return null; }
 +    const time = moment.tz(timestamp * 1000, this.timezone);
 +    return gregorianToJalali(time.year(), time.month() + 1, time.date());
@@ -362,7 +561,7 @@ index 49b75d2..734bf9a 100644
  
    // Attach the datepicker.
 diff --git a/app/client/widgets/DateTextBox.js b/app/client/widgets/DateTextBox.js
-index fc7ed42..d13242b 100644
+index fc7ed421c..d13242b64 100644
 --- a/app/client/widgets/DateTextBox.js
 +++ b/app/client/widgets/DateTextBox.js
 @@ -14,6 +14,10 @@ const {cssTextInput} = require("app/client/ui2018/editableLabel");
@@ -445,7 +644,7 @@ index fc7ed42..d13242b 100644
    return dom("div",
      this.buildDateConfigDom(),
 diff --git a/app/client/widgets/DateTimeEditor.ts b/app/client/widgets/DateTimeEditor.ts
-index d83abe2..d8466f0 100644
+index d83abe284..d8466f028 100644
 --- a/app/client/widgets/DateTimeEditor.ts
 +++ b/app/client/widgets/DateTimeEditor.ts
 @@ -95,6 +95,7 @@ export class DateTimeEditor extends DateEditor {
@@ -457,7 +656,7 @@ index d83abe2..d8466f0 100644
      return timestamp !== null ? timestamp :
        (date && time ? `${date} ${time}` : date || time);
 diff --git a/app/client/widgets/UserType.ts b/app/client/widgets/UserType.ts
-index 0cc95e4..fc59d06 100644
+index 0cc95e429..fc59d0656 100644
 --- a/app/client/widgets/UserType.ts
 +++ b/app/client/widgets/UserType.ts
 @@ -165,6 +165,8 @@ export const typeDefs: any = {
@@ -478,7 +677,7 @@ index 0cc95e4..fc59d06 100644
        },
      },
 diff --git a/app/common/ValueFormatter.ts b/app/common/ValueFormatter.ts
-index 05365ad..e4b3db7 100644
+index 05365adf2..e4b3db7ce 100644
 --- a/app/common/ValueFormatter.ts
 +++ b/app/common/ValueFormatter.ts
 @@ -7,6 +7,7 @@ import { getReferencedTableId, isList } from "app/common/gristTypes";
@@ -536,7 +735,7 @@ index 05365ad..e4b3db7 100644
    }
  }
 diff --git a/app/common/WidgetOptions.ts b/app/common/WidgetOptions.ts
-index dc0dc9f..c835909 100644
+index dc0dc9f09..c83590920 100644
 --- a/app/common/WidgetOptions.ts
 +++ b/app/common/WidgetOptions.ts
 @@ -6,6 +6,8 @@ export interface WidgetOptions extends NumberFormatOptions {
@@ -549,7 +748,7 @@ index dc0dc9f..c835909 100644
    choices?: string[];
  }
 diff --git a/app/common/parseDate.ts b/app/common/parseDate.ts
-index 4543c09..d6757a7 100644
+index 4543c09b5..d6757a7af 100644
 --- a/app/common/parseDate.ts
 +++ b/app/common/parseDate.ts
 @@ -1,4 +1,5 @@
@@ -611,7 +810,7 @@ index 4543c09..d6757a7 100644
      const m = moment.tz(cleanDate, format, true, timezone);
      if (m.isValid()) {
 diff --git a/app/server/lib/sendAppPage.ts b/app/server/lib/sendAppPage.ts
-index cd4e912..e1e120a 100644
+index cd4e91262..e1e120aa5 100644
 --- a/app/server/lib/sendAppPage.ts
 +++ b/app/server/lib/sendAppPage.ts
 @@ -16,6 +16,8 @@ import {
@@ -671,7 +870,7 @@ index cd4e912..e1e120a 100644
    server: GristServer;
    pagePath: string;
 diff --git a/assets/locales/fa.client.json b/assets/locales/fa.client.json
-index 058b342..413d6d8 100644
+index 058b3425d..413d6d84f 100644
 --- a/assets/locales/fa.client.json
 +++ b/assets/locales/fa.client.json
 @@ -1,18 +1,31 @@
@@ -2533,7 +2732,7 @@ index 058b342..413d6d8 100644
 +}
 \ No newline at end of file
 diff --git a/assets/locales/fa.server.json b/assets/locales/fa.server.json
-index 0967ef4..59b3595 100644
+index 0967ef424..59b35952b 100644
 --- a/assets/locales/fa.server.json
 +++ b/assets/locales/fa.server.json
 @@ -1 +1,25 @@
@@ -2565,7 +2764,7 @@ index 0967ef4..59b3595 100644
 +}
 \ No newline at end of file
 diff --git a/test/server/lib/sendAppPage.ts b/test/server/lib/sendAppPage.ts
-index 73c827d..107a7d5 100644
+index 73c827d43..107a7d5f8 100644
 --- a/test/server/lib/sendAppPage.ts
 +++ b/test/server/lib/sendAppPage.ts
 @@ -1,9 +1,49 @@

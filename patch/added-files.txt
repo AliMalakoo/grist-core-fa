@@ -1,5 +1,6 @@
 app/client/ui/JalaliDatePicker.ts
 app/client/ui/Rtl.css
+app/client/ui2018/AnchoredPopup.ts
 app/common/LanguageDirection.ts
 app/common/jalali.ts
 test/common/jalali.ts

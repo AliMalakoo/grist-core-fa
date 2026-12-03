@@ -1,19 +1,19 @@
 import { CommandGroup, createGroup } from "app/client/components/commands";
 import { loadScript } from "app/client/lib/loadScript";
 import { detectCurrentLang } from "app/client/lib/localization";
-import { JalaliPickerOptions, buildJalaliPicker } from "app/client/ui/JalaliDatePicker";
+import { buildJalaliPicker, JalaliPickerOptions } from "app/client/ui/JalaliDatePicker";
 import { FieldOptions } from "app/client/widgets/NewBaseEditor";
 import { NTextEditor } from "app/client/widgets/NTextEditor";
 import { CellValue } from "app/common/DocActions";
 import {
   formatJalaliDatePart,
-  gregorianToJalali,
   formatJalaliMoment,
+  gregorianToJalali,
+  JalaliDate,
   jalaliFormatOptions,
   jalaliWeekdayIndex,
-  JalaliDate,
-  splitDateFormat,
   shouldUseJalali,
+  splitDateFormat,
 } from "app/common/jalali";
 import { parseDate, TWO_DIGIT_YEAR_THRESHOLD } from "app/common/parseDate";
 
@@ -142,16 +142,30 @@ export class DateEditor extends NTextEditor {
    * so the time zone and time of day keep being the editor's business rather than the calendar's.
    */
   private _attachJalaliPicker() {
+    // Never stack two calendars: a previous one (e.g. from an editor instance that was replaced
+    // mid-edit) must go before a new one appears.
+    this._closeJalaliPicker();
     const options: JalaliPickerOptions = {
       initial: this._currentJalaliDate(),
       persianDigits: true,
       onPick: (j: JalaliDate) => {
-        this.textInput.value = this._formatJalali(j);
+        // Remove the calendar *first*: picking a day must always take the menu off the screen,
+        // whatever happens to the steps that follow. Formatting or saving the value can fail
+        // (odd column format, disposed editor); that must not leave a frozen calendar behind,
+        // nor let the exception escape into the global error dialog.
+        this._closeJalaliPicker();
+        try {
+          this.textInput.value = this._formatJalali(j);
+          this.textInput.focus();
+          this.onInput();
+        } catch (e) {
+          console.error("Jalali picker: failed to apply the picked date", e);
+        }
+      },
+      onClose: () => {
         this._closeJalaliPicker();
         this.textInput.focus();
-        this.onInput();
       },
-      onClose: () => { this._closeJalaliPicker(); this.textInput.focus(); },
     };
     const picker = buildJalaliPicker(options);
     picker.classList.add("clipboard_allow_focus");
@@ -167,12 +181,18 @@ export class DateEditor extends NTextEditor {
       this._jalaliPicker.remove();
       this._jalaliPicker = null;
     }
+    // Defensive sweep: drop any calendar root left inside this editor's DOM (a calendar whose
+    // owner was replaced without disposing it would otherwise stay on screen forever).
+    const root = this.getDom() || this.cellEditorDiv;
+    if (root) {
+      root.querySelectorAll(".jjp-picker-root").forEach(el => el.remove());
+    }
   }
 
   /** Formats a Jalali date with this column's own format, e.g. "۱۴۰۵-۰۹-۰۶". */
   private _formatJalali(j: JalaliDate): string {
     const weekday = jalaliWeekdayIndex(j.jy, j.jm, j.jd);
-    const {date} = splitDateFormat(this.safeFormat);
+    const { date } = splitDateFormat(this.safeFormat);
     return formatJalaliDatePart(j, weekday, date, jalaliFormatOptions());
   }
 
@@ -185,7 +205,7 @@ export class DateEditor extends NTextEditor {
     }
     const text = this.textInput.value;
     if (!text) { return null; }
-    const timestamp = parseDate(text, {dateFormat: this.safeFormat, timezone: this.timezone, jalali: true});
+    const timestamp = parseDate(text, { dateFormat: this.safeFormat, timezone: this.timezone, jalali: true });
     if (timestamp === null) { return null; }
     const time = moment.tz(timestamp * 1000, this.timezone);
     return gregorianToJalali(time.year(), time.month() + 1, time.date());

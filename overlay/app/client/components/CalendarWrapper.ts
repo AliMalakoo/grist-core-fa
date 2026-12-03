@@ -79,6 +79,11 @@ export class CalendarWrapper extends Disposable {
   // The last all-day-only value we sent to TUI, so we only call setOptions when it really changes.
   private _appliedAllDayOnly: boolean | null = null;
 
+  // The read-only flag that comes from the document/host side. Day and week views add a
+  // read-only flag of their own on top of it (see _applyReadOnly); month view is never
+  // read-only because of the view itself.
+  private _docReadOnly = false;
+
   // How many events each day of Day/Week could not show, keyed as in CalendarRenderer's dayKey.
   // Kept because TUI redraws the headers these are written into; see _paintHiddenCounts.
   private _hiddenPerDay = new Map<string, number>();
@@ -92,13 +97,16 @@ export class CalendarWrapper extends Disposable {
     perspective: Perspective,
   ) {
     super();
+    this._docReadOnly = this._host.isReadOnly();
     const startDayOfWeek = weekStartToIndex(this._weekStart);
     this._calendar = new Ctor(this._container, {
       week: { taskView: false, startDayOfWeek },
       month: { startDayOfWeek },
       usageStatistics: false,   // never phone home to Google Analytics
       defaultView: perspective,
-      isReadOnly: this._host.isReadOnly(),
+      // Day and week start out display-only (no drag-to-create, no drag-to-move, no resize);
+      // month view keeps the editing behaviour. See _applyReadOnly.
+      isReadOnly: this._docReadOnly || perspective !== "month",
       theme: this._calendarTheme(),
       useFormPopup: false,      // we never use TUI's create/edit form; see the selectDateTime handler
       useDetailPopup: false,    // we open Grist's Record Card on double-click instead
@@ -160,10 +168,14 @@ export class CalendarWrapper extends Disposable {
 
   public setTheme() { this._calendar.setTheme(this._calendarTheme()); }
 
-  public setReadOnly(isReadOnly: boolean) { this._calendar.setOptions({ isReadOnly }); }
+  public setReadOnly(isReadOnly: boolean) {
+    this._docReadOnly = isReadOnly;
+    this._applyReadOnly();
+  }
 
   public changeView(view: Perspective) {
     this._calendar.changeView(view);
+    this._applyReadOnly();
     this.updateUIAfterNavigation();
   }
 
@@ -302,6 +314,21 @@ export class CalendarWrapper extends Disposable {
     if (this._selectedId !== null) { this._paint(this._selectedId, true); }
   }
 
+  /**
+   * Day and week views are display-only: they show the events and their date/time details and
+   * nothing else. TUI's read-only mode is what enforces that -- it refuses to start a grid
+   * selection (so no drag-to-create and no double-click selection), and refuses to move or
+   * resize events -- while clicks on events keep firing, so selecting a row still works.
+   * Month view is the editing view and stays interactive unless the document itself is
+   * read-only. The flag is recomputed on every view change, so switching day/week/month
+   * re-applies the right one.
+   */
+  private _applyReadOnly() {
+    this._calendar.setOptions({
+      isReadOnly: this._docReadOnly || this._calendar.getViewName() !== "month",
+    });
+  }
+
   private _wireEvents() {
     const cal = this._calendar;
 
@@ -324,13 +351,21 @@ export class CalendarWrapper extends Disposable {
       this._host.onOpen(rowId);
     });
 
-    // Drag on empty grid space to create: add the Grist row for the dragged range, then open
+    // Drag on empty grid space to create (month view only -- day and week are display-only, see
+    // _applyReadOnly): add the Grist row for the dragged range, then open
     // Grist's Record Card on it (the same editor double-clicking an event opens) so the user fills
     // in the rest. Only the create path opens the card; drag/resize of an existing event doesn't.
     // With the form popup off, TUI fires `selectDateTime` (not `beforeCreateEvent`, which only comes
     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
     // and all-day flag, which is all we need to seed the new row.
     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
+      // Day and week must never create a row: they only show events. TUI's read-only mode already
+      // stops a drag from starting there, and this guard covers any path that still reports a
+      // selection (e.g. a double-click), so creation cannot slip through either way.
+      if (this._calendar.getViewName() !== "month") {
+        cal.clearGridSelections();
+        return;
+      }
       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
       // so wrap them the same way _getAdjustedDate does.
       const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);

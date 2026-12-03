@@ -11,8 +11,8 @@ grist-core از Weblate دارد و ما گسترشش می‌دهیم) — به�
 
 | مسیر | توضیح |
 | --- | --- |
-| `overlay/` | ۱۹ فایل لایهٔ فارسی، در همان مسیر داخل مخزن grist-core (۵ جدید + ۱۴ دست‌خورده) |
-| `patch/fa-modified.patch` | diff همان ۱۴ فایل دست‌خورده؛ ۵ فایل جدید کپی می‌شوند، نه ادغام |
+| `overlay/` | ۲۲ فایل لایهٔ فارسی، در همان مسیر داخل مخزن grist-core (۶ جدید + ۱۶ دست‌خورده) |
+| `patch/fa-modified.patch` | diff همان ۱۶ فایل دست‌خورده؛ ۶ فایل جدید کپی می‌شوند، نه ادغام |
 | `patch/files.txt` + `added/modified` | فهرست فایل‌ها؛ اسکریپت‌ها از همین فهرست کار می‌کنند |
 | `UPSTREAM.lock` | نسخه‌ای که این لایه روی آن ساخته/آزمایش شده (`v1.7.22`) |
 | `bin/checkout.sh` | grist-core را در نسخهٔ خواسته‌شده می‌گیرد و لایه را سوار می‌کند |
@@ -69,7 +69,7 @@ cd grist-core-fa
 chmod +x bin/*.sh          # فقط اگر به‌جای clone، ZIP دانلود کرده‌اید (ZIP بیت اجرا نگه نمی‌دارد)
 
 # ۲) grist-core را در نسخهٔ قفل‌شده بگیر و لایه را سوار کن
-./bin/checkout.sh          # -> work/grist-core، خروجی: ۱۹ خط ok
+./bin/checkout.sh          # -> work/grist-core، خروجی: ۲۲ خط ok
 cd work/grist-core
 
 # ۳) نصب و build (همان چهار خطِ رسمی خودِ grist-core، با yarn)
