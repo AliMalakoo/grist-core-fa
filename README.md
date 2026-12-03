@@ -122,6 +122,10 @@ yarn start                        # http://localhost:8484
   `JWEEKDAY`, `JMONTHNAME`, `JWEEKDAYNAME`, `JDATE`, `JDATEDIF`, `JSTARTOF*`, `JENDOF*`,
   `JISLEAPYEAR` در `sandbox/grist/functions/jalali.py`)؛ نام ماه و روز هفته فارسی، هفته از شنبه،
   و آخر هفته پنجشنبه/جمعه. پیش‌نمایش کنار هر گزینه دقیقاً همان چیزی است که فرمول تولید می‌کند.
+  پنج فرمولِ میلادیِ خودِ upstream هم که ستونِ خطادار می‌ساختند درست شدند: `END_OF_DAY` تابعِ
+  وجود-نداشتهٔ `DATETIME()` را صدا می‌زد (`NameError`)، `START_OF_HOUR`/`END_OF_HOUR` روی ستونِ
+  `Date` و `WEEK_DEFAULT`/`WEEK_SORTABLE` روی ستونِ `DateTime` خطای `TypeError` می‌دادند — حالا
+  `DTIME()` هر دو نوع را می‌گیرد و منطقهٔ زمانی سند را هم نگه می‌دارد.
 - **پالت رنگ و تقویمِ سلول در لبهٔ صفحه.** `app/client/lib/popupClamp.ts` پالت رنگ را داخل
   پنجره نگه می‌دارد (در RTL دیگر لازم نیست ستون را عریض کنید) و تقویم جلالیِ سلول را به
   `document.body` می‌بندد و کنار خودِ سلول جای می‌دهد، پس نزدیکِ لبهٔ پایین/کنارِ صفحه کامل
@@ -237,6 +241,10 @@ UPSTREAM_URL=/tmp/grist-mirror WORK_DIR=/tmp/grist-test bin/checkout.sh v1.7.22
   `test/common/RelativeDates.ts` و `test/client/ui/RelativeDatesOptions.ts` هر دو
   `DEPS.getCurrentTime` را با sinon stub می‌کنند و در یک پروسهٔ مشترک «already wrapped» می‌دهد.
   این از upstream است و هیچ دستور رسمیِ مخزن هر دو را با هم صدا نمی‌زند.
+- سنجشِ سرتاسریِ فرمول‌ها روی **سرورِ زنده**: هر ۶۹ فرمولِ منو (۳۹ میلادی + ۳۰ جلالی) دو بار در یک
+  سندِ واقعی از راه API ساخته و خوانده شدند — یک بار با ستونِ منبعِ `Date` و یک بار `DateTime` —
+  نتیجه **۰ خطا** در هر دو (همین سنجش بود که پنج باگِ بالا را پیدا کرد). مقادیر هم درست‌اند:
+  ۲۰۲۶-۱۱-۲۷ → `1405`, `آذر`, `جمعه`, `هفته 36`, `1405-W36`, «آخر هفته = بله».
 - آزمون‌های مرورگری (`test/nbrowser/CalendarView.ts` و `GridViewNewColumnMenuDateHelpers.ts`)
   در این بسته اجرا نشده‌اند چون مرورگری در محیط نبود؛ سندباکسِ توابع `J*` و پیش‌نمایش‌ها با یک
   harness جدا (پایتون ↔ Node) روی ۳۹ فرمول × ۱۴ تاریخ مقایسه و یکسان پیدا شدند، و تبدیل پایتون

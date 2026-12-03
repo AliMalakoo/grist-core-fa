@@ -899,7 +899,7 @@ index 33e1db0b8..165b0518b 100644
    color: ${theme.errorText};
    margin-top: 8px;
 diff --git a/app/client/ui/GridViewMenusDateHelpers.ts b/app/client/ui/GridViewMenusDateHelpers.ts
-index ac0756d91..3545229bc 100644
+index ac0756d91..f5e26cb12 100644
 --- a/app/client/ui/GridViewMenusDateHelpers.ts
 +++ b/app/client/ui/GridViewMenusDateHelpers.ts
 @@ -12,6 +12,17 @@ import {
@@ -932,18 +932,46 @@ index ac0756d91..3545229bc 100644
    // Year formulas
    YEAR: "YEAR($Column) if $Column else None",
  
-@@ -66,7 +78,9 @@ const FORMULAS = {
+@@ -41,10 +53,11 @@ const FORMULAS = {
+ 
+   // Week formulas
+ 
+-  // Week 1
+-  WEEK_DEFAULT: '"Week {}".format(WEEKNUM($Column)) if $Column else None',
++  // Week 1. WEEKNUM() wants a date: handed the datetime of a DateTime column it raises TypeError,
++  // so normalize first. DTIME(...).date() leaves a Date column exactly as it was.
++  WEEK_DEFAULT: '"Week {}".format(WEEKNUM(DTIME($Column).date())) if $Column else None',
+   // 2024-W01
+-  WEEK_SORTABLE: '"{}-W{:02d}".format(YEAR($Column), WEEKNUM($Column)) if $Column else None',
++  WEEK_SORTABLE: '"{}-W{:02d}".format(YEAR($Column), WEEKNUM(DTIME($Column).date())) if $Column else None',
+ 
+   // Day formulas
+   DAY_OF_MONTH: "DAY($Column) if $Column else None",
+@@ -59,15 +72,20 @@ const FORMULAS = {
+   START_OF_MONTH: "DATE(YEAR($Column), MONTH($Column), 1) if $Column else None",
+   START_OF_WEEK: "DATEADD($Column, days=-WEEKDAY($Column, 3)) if $Column else None",
+   START_OF_DAY: "DATE(YEAR($Column), MONTH($Column), DAY($Column)) if $Column else None",
+-  START_OF_HOUR: "$Column.replace(minute=0, second=0, microsecond=0) if $Column else None",
++  // DTIME() here and in the two END_OF_* formulas below: a Date column holds a datetime.date, which
++  // has no hour/minute to .replace(), so the bare call raised TypeError.
++  START_OF_HOUR: "DTIME($Column).replace(minute=0, second=0, microsecond=0) if $Column else None",
+ 
+   // Boundary formulas - End of
+   END_OF_YEAR: "DATE(YEAR($Column), 12, 31) if $Column else None",
    END_OF_QUARTER: "EOMONTH(DATE(YEAR($Column), ((MONTH($Column)-1)//3)*3 + 3, 1), 0) if $Column else None",
    END_OF_MONTH: "EOMONTH($Column, 0) if $Column else None",
    END_OF_WEEK: "DATEADD($Column, days=7-WEEKDAY($Column, 3)-1) if $Column else None",
 -  END_OF_DAY: "DATETIME(YEAR($Column), MONTH($Column), DAY($Column), 23, 59, 59) if $Column else None",
-+  // The last instant of the same day. (This used to call DATETIME(), which the formula engine does
-+  // not define, so the column it created could only ever show an error.)
-+  END_OF_DAY: "$Column.replace(hour=23, minute=59, second=59, microsecond=999999) if $Column else None",
-   END_OF_HOUR: "$Column.replace(minute=59, second=59, microsecond=999999) if $Column else None",
+-  END_OF_HOUR: "$Column.replace(minute=59, second=59, microsecond=999999) if $Column else None",
++  // The last instant of the same day. Upstream called DATETIME(), which the formula engine does not
++  // define, so the column always showed a NameError; DTIME() keeps the document timezone, which a
++  // datetime.combine() rewrite would have silently dropped (it produced naive, i.e. UTC, instants).
++  END_OF_DAY: "DTIME($Column).replace(hour=23, minute=59, second=59, microsecond=999999) if $Column else None",
++  END_OF_HOUR: "DTIME($Column).replace(minute=59, second=59, microsecond=999999) if $Column else None",
  
    // Time formulas
-@@ -91,6 +105,232 @@ const FORMULAS = {
+   HOUR_24: '$Column.strftime("%H") if $Column else None',
+@@ -91,6 +109,232 @@ const FORMULAS = {
    IS_WEEKEND: "WEEKDAY($Column, 2) >= 6 if $Column else None",
  } as const;
  
@@ -1176,7 +1204,7 @@ index ac0756d91..3545229bc 100644
  // Menu configuration, later on the menu is built out of it.
  const CONFIGURATION: Record<string, Section> = {
    quickPicks: {
-@@ -100,28 +340,28 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -100,28 +344,28 @@ const CONFIGURATION: Record<string, Section> = {
          label: () => t("Year"),
          example: (date: moment.Moment) => date.year().toString(),
          columnLabel: (col: ColumnRec) => `${col.label()} ${t("Year")}`,
@@ -1209,7 +1237,7 @@ index ac0756d91..3545229bc 100644
          type: "Text",
        },
      ],
-@@ -133,7 +373,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -133,7 +377,7 @@ const CONFIGURATION: Record<string, Section> = {
          label: () => t("Year"),
          example: (date: moment.Moment) => date.year().toString(),
          columnLabel: (col: ColumnRec) => `${col.label()} ${t("Year")}`,
@@ -1218,7 +1246,7 @@ index ac0756d91..3545229bc 100644
          type: "Int",
        } as PlainItem,
        {
-@@ -143,7 +383,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -143,7 +387,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Default"),
              example: (date: moment.Moment) => `Q${Math.floor((date.month() - 1) / 3) + 1} ${date.year()}`,
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Quarter")}`,
@@ -1227,7 +1255,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
              default: true,
            },
-@@ -151,7 +391,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -151,7 +395,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Sortable"),
              example: (date: moment.Moment) => `${date.year()}-Q${Math.floor((date.month() - 1) / 3) + 1}`,
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Quarter")}`,
@@ -1236,7 +1264,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
            },
          ],
-@@ -163,7 +403,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -163,7 +407,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Full name with year"),
              example: (date: moment.Moment) => date.format("MMMM YYYY"),
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
@@ -1245,7 +1273,7 @@ index ac0756d91..3545229bc 100644
              default: true,
              type: "Text",
            },
-@@ -171,28 +411,28 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -171,28 +415,28 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Sortable"),
              example: (date: moment.Moment) => date.format("YYYY-MM"),
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
@@ -1278,7 +1306,7 @@ index ac0756d91..3545229bc 100644
              type: "Int",
            },
          ],
-@@ -204,7 +444,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -204,7 +448,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Default"),
              example: (date: moment.Moment) => `Week ${date.isoWeek()}`,
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Week")}`,
@@ -1287,7 +1315,7 @@ index ac0756d91..3545229bc 100644
              default: true,
              type: "Text",
            },
-@@ -212,7 +452,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -212,7 +456,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Sortable"),
              example: (date: moment.Moment) => `${date.format("YYYY")}-W${date.format("WW")}`,
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Week")}`,
@@ -1296,7 +1324,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
            },
          ],
-@@ -224,21 +464,21 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -224,21 +468,21 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Day of month"),
              example: (date: moment.Moment) => date.format("DD"),
              columnLabel: (col: ColumnRec) => `${col.label()} Day of month`,
@@ -1321,7 +1349,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
              default: true,
            },
-@@ -246,21 +486,21 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -246,21 +490,21 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Day of week (abbrev)"),
              example: (date: moment.Moment) => date.format("ddd"),
              columnLabel: (col: ColumnRec) => `${col.label()} ${t("Day of week")}`,
@@ -1346,7 +1374,7 @@ index ac0756d91..3545229bc 100644
              type: "Bool",
            },
          ],
-@@ -277,42 +517,42 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -277,42 +521,42 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Year"),
              example: (date: moment.Moment) => date.clone().startOf("year").format("YYYY-MM-DD"),
              columnLabel: (col: ColumnRec) => `${col.label()} Start of Year`,
@@ -1395,7 +1423,7 @@ index ac0756d91..3545229bc 100644
              type: "DateTime",
            },
          ],
-@@ -324,42 +564,42 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -324,42 +568,42 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Year"),
              example: (date: moment.Moment) => date.clone().endOf("year").format("YYYY-MM-DD"),
              columnLabel: (col: ColumnRec) => `${col.label()} End of Year`,
@@ -1444,7 +1472,7 @@ index ac0756d91..3545229bc 100644
              type: "DateTime",
            },
          ],
-@@ -371,42 +611,42 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -371,42 +615,42 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("Days since"),
              example: (date: moment.Moment) => moment().diff(date, "days").toString(),
              columnLabel: (col: ColumnRec) => `${col.label()} Days since`,
@@ -1493,7 +1521,7 @@ index ac0756d91..3545229bc 100644
              type: "Int",
            },
          ],
-@@ -423,7 +663,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -423,7 +667,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("24-hour format"),
              example: (date: moment.Moment) => date.format("HH"),
              columnLabel: (col: ColumnRec) => `${col.label()} Hour`,
@@ -1502,7 +1530,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
              default: true,
            },
-@@ -431,7 +671,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -431,7 +675,7 @@ const CONFIGURATION: Record<string, Section> = {
              label: () => t("12-hour format"),
              example: (date: moment.Moment) => date.format("h A"),
              columnLabel: (col: ColumnRec) => `${col.label()} Hour`,
@@ -1511,7 +1539,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
            },
            {
-@@ -439,7 +679,7 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -439,7 +683,7 @@ const CONFIGURATION: Record<string, Section> = {
              example: (date: moment.Moment) =>
                date.hour() < 12 ? "Morning" : date.hour() < 18 ? "Afternoon" : "Evening",
              columnLabel: (col: ColumnRec) => `${col.label()} Hour`,
@@ -1520,7 +1548,7 @@ index ac0756d91..3545229bc 100644
              type: "Text",
            },
          ],
-@@ -448,14 +688,14 @@ const CONFIGURATION: Record<string, Section> = {
+@@ -448,14 +692,14 @@ const CONFIGURATION: Record<string, Section> = {
          label: () => t("Minute"),
          example: (date: moment.Moment) => date.format("mm"),
          columnLabel: (col: ColumnRec) => `${col.label()} Minute`,
@@ -1537,7 +1565,7 @@ index ac0756d91..3545229bc 100644
          type: "Text",
        },
      ],
-@@ -467,11 +707,32 @@ const getFormula = (formulaTemplate: string, colId: string): string => {
+@@ -467,11 +711,32 @@ const getFormula = (formulaTemplate: string, colId: string): string => {
    return formulaTemplate.replace(/\$Column/g, `$${colId}`);
  };
  
@@ -1571,7 +1599,7 @@ index ac0756d91..3545229bc 100644
    type: string;
    columnLabel: (col: ColumnRec) => string;
    label: () => string;
-@@ -563,7 +824,7 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
+@@ -563,7 +828,7 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
          label: columnLabel,
          type,
          isFormula: true,
@@ -1580,7 +1608,7 @@ index ac0756d91..3545229bc 100644
          recalcWhen: RecalcWhen.DEFAULT,
          recalcDeps: null,
        },
-@@ -582,17 +843,21 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
+@@ -582,17 +847,21 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
  
    // Helper to render the example from the configuration (if any)
    const renderExample = (option: SectionItem, col: ColumnRec, current: moment.Moment) => {

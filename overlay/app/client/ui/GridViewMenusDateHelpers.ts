@@ -53,10 +53,11 @@ export const FORMULAS = {
 
   // Week formulas
 
-  // Week 1
-  WEEK_DEFAULT: '"Week {}".format(WEEKNUM($Column)) if $Column else None',
+  // Week 1. WEEKNUM() wants a date: handed the datetime of a DateTime column it raises TypeError,
+  // so normalize first. DTIME(...).date() leaves a Date column exactly as it was.
+  WEEK_DEFAULT: '"Week {}".format(WEEKNUM(DTIME($Column).date())) if $Column else None',
   // 2024-W01
-  WEEK_SORTABLE: '"{}-W{:02d}".format(YEAR($Column), WEEKNUM($Column)) if $Column else None',
+  WEEK_SORTABLE: '"{}-W{:02d}".format(YEAR($Column), WEEKNUM(DTIME($Column).date())) if $Column else None',
 
   // Day formulas
   DAY_OF_MONTH: "DAY($Column) if $Column else None",
@@ -71,17 +72,20 @@ export const FORMULAS = {
   START_OF_MONTH: "DATE(YEAR($Column), MONTH($Column), 1) if $Column else None",
   START_OF_WEEK: "DATEADD($Column, days=-WEEKDAY($Column, 3)) if $Column else None",
   START_OF_DAY: "DATE(YEAR($Column), MONTH($Column), DAY($Column)) if $Column else None",
-  START_OF_HOUR: "$Column.replace(minute=0, second=0, microsecond=0) if $Column else None",
+  // DTIME() here and in the two END_OF_* formulas below: a Date column holds a datetime.date, which
+  // has no hour/minute to .replace(), so the bare call raised TypeError.
+  START_OF_HOUR: "DTIME($Column).replace(minute=0, second=0, microsecond=0) if $Column else None",
 
   // Boundary formulas - End of
   END_OF_YEAR: "DATE(YEAR($Column), 12, 31) if $Column else None",
   END_OF_QUARTER: "EOMONTH(DATE(YEAR($Column), ((MONTH($Column)-1)//3)*3 + 3, 1), 0) if $Column else None",
   END_OF_MONTH: "EOMONTH($Column, 0) if $Column else None",
   END_OF_WEEK: "DATEADD($Column, days=7-WEEKDAY($Column, 3)-1) if $Column else None",
-  // The last instant of the same day. (This used to call DATETIME(), which the formula engine does
-  // not define, so the column it created could only ever show an error.)
-  END_OF_DAY: "$Column.replace(hour=23, minute=59, second=59, microsecond=999999) if $Column else None",
-  END_OF_HOUR: "$Column.replace(minute=59, second=59, microsecond=999999) if $Column else None",
+  // The last instant of the same day. Upstream called DATETIME(), which the formula engine does not
+  // define, so the column always showed a NameError; DTIME() keeps the document timezone, which a
+  // datetime.combine() rewrite would have silently dropped (it produced naive, i.e. UTC, instants).
+  END_OF_DAY: "DTIME($Column).replace(hour=23, minute=59, second=59, microsecond=999999) if $Column else None",
+  END_OF_HOUR: "DTIME($Column).replace(minute=59, second=59, microsecond=999999) if $Column else None",
 
   // Time formulas
   HOUR_24: '$Column.strftime("%H") if $Column else None',
