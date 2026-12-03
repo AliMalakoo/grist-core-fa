@@ -64,6 +64,10 @@ jobs:
           grep -q 'html\[dir="rtl"\]' /grist/static/bundle.css && echo "rtl rules in bundle.css ok"
           test -f /grist/assets/locales/fa.client.json && echo "fa catalogue            ok"
           grep -q jalali /grist/_build/app/common/ValueFormatter.js && echo "ValueFormatter hook     ok"
+          grep -q JYEAR /grist/_build/app/client/ui/GridViewMenusDateHelpers.js && echo "jalali date helpers     ok"
+          test -f /grist/sandbox/grist/functions/jalali.py && echo "J* formula functions    ok"
+          test -f /grist/static/katex-dist/katex.min.css && echo "katex css fallback      ok"
+          test -f /grist/static/toastui-calendar-dist.min.css && echo "calendar css fallback   ok"
           EOS
           docker run --rm -v /tmp/checks.sh:/checks.sh:ro --entrypoint sh grist-fa-ci /checks.sh
 

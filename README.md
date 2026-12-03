@@ -11,8 +11,8 @@ grist-core از Weblate دارد و ما گسترشش می‌دهیم) — به�
 
 | مسیر | توضیح |
 | --- | --- |
-| `overlay/` | ۱۹ فایل لایهٔ فارسی، در همان مسیر داخل مخزن grist-core (۵ جدید + ۱۴ دست‌خورده) |
-| `patch/fa-modified.patch` | diff همان ۱۴ فایل دست‌خورده؛ ۵ فایل جدید کپی می‌شوند، نه ادغام |
+| `overlay/` | ۳۳ فایل لایهٔ فارسی، در همان مسیر داخل مخزن grist-core (۸ جدید + ۲۵ دست‌خورده) |
+| `patch/fa-modified.patch` | diff همان ۲۵ فایل دست‌خورده؛ ۸ فایل جدید کپی می‌شوند، نه ادغام |
 | `patch/files.txt` + `added/modified` | فهرست فایل‌ها؛ اسکریپت‌ها از همین فهرست کار می‌کنند |
 | `UPSTREAM.lock` | نسخه‌ای که این لایه روی آن ساخته/آزمایش شده (`v1.7.22`) |
 | `bin/checkout.sh` | grist-core را در نسخهٔ خواسته‌شده می‌گیرد و لایه را سوار می‌کند |
@@ -69,7 +69,7 @@ cd grist-core-fa
 chmod +x bin/*.sh          # فقط اگر به‌جای clone، ZIP دانلود کرده‌اید (ZIP بیت اجرا نگه نمی‌دارد)
 
 # ۲) grist-core را در نسخهٔ قفل‌شده بگیر و لایه را سوار کن
-./bin/checkout.sh          # -> work/grist-core، خروجی: ۱۹ خط ok
+./bin/checkout.sh          # -> work/grist-core، خروجی: ۳۳ خط ok
 cd work/grist-core
 
 # ۳) نصب و build (همان چهار خطِ رسمی خودِ grist-core، با yarn)
@@ -106,9 +106,35 @@ yarn start                        # http://localhost:8484
 اگر «فارسی» در فهرست زبان‌ها نبود، یعنی `write_static_locales.js` اجرا نشده — یک `yarn run build`
 دیگر آن را می‌سازد (فهرست زبان‌ها از `gristConfig.supportedLngs` می‌آید).
 
+### آنچه با این کلیدها جلالی می‌شود
+
+- **ویجت تقویم.** هنگام افزودن، پنجرهٔ «پیکربندی تقویم» دو حالت دارد: «فقط تاریخ» و
+  «تاریخ + زمان». حالت دوم ستون‌های آغاز/پایان را از نوع `DateTime` می‌سازد (یا به ستون تاریخِ
+  موجود یک ستون `Time` برای ساعت آغاز و پایان کنارش می‌دهد)، به‌علاوهٔ عنوان و **گروه‌بندی**
+  (ستون Choice که هر گزینه‌اش رنگ رویدادهای خودش را می‌دهد). نگاشت در
+  `viewSection.customDef.columnsMapping` با کلیدهای `startDate`, `startTime`, `endDate`, `endTime`,
+  `title`, `type` ذخیره می‌شود.
+- **ساعت‌ها در نمای روز و هفته.** شبکهٔ ساعت از ۰ تا ۲۴ کشیده می‌شود و نمای باز شده روی
+  **۷ صبح** می‌ایستد (`scrollToOpeningHour` در `CalendarWrapper.ts`). رویدادهای بدون ساعت در نوار
+  «تمام‌روزه» بالای شبکه جمع می‌شوند.
+- **دستیار تاریخ جلالی.** منوی «+» سرِ ستون‌ها → «Date helpers…» برای ستونی که جلالی خوانده
+  می‌شود، فرمول‌هایی با توابع `J*` می‌سازد (`JYEAR`, `JMONTH`, `JDAY`, `JQUARTER`, `JWEEKNUM`,
+  `JWEEKDAY`, `JMONTHNAME`, `JWEEKDAYNAME`, `JDATE`, `JDATEDIF`, `JSTARTOF*`, `JENDOF*`,
+  `JISLEAPYEAR` در `sandbox/grist/functions/jalali.py`)؛ نام ماه و روز هفته فارسی، هفته از شنبه،
+  و آخر هفته پنجشنبه/جمعه. پیش‌نمایش کنار هر گزینه دقیقاً همان چیزی است که فرمول تولید می‌کند.
+- **پالت رنگ و تقویمِ سلول در لبهٔ صفحه.** `app/client/lib/popupClamp.ts` پالت رنگ را داخل
+  پنجره نگه می‌دارد (در RTL دیگر لازم نیست ستون را عریض کنید) و تقویم جلالیِ سلول را به
+  `document.body` می‌بندد و کنار خودِ سلول جای می‌دهد، پس نزدیکِ لبهٔ پایین/کنارِ صفحه کامل
+  دیده می‌شود (رو به بالا باز می‌شود اگر جا نباشد).
+- **CSS کاتکس و تقویم.** `static/katex` و `static/toastui-calendar.min.css` در مخزن symlink به
+  `node_modules` هستند؛ اگر درختی این linkها را نگه ندارد، `buildtools/build.sh` یک کپی واقعی
+  (`static/katex-dist/`, `static/toastui-calendar-dist.min.css`) می‌نویسد و
+  `loadCssFirstAvailable()` در `app/client/lib/imports.js` به آن برمی‌گردد. در هر صورت شکستِ این
+  دو فایلِ ظاهری دیگر «Unexpected error» نمی‌سازد (ذخیرهٔ توضیحِ سلول فقط هشدار می‌گیرد).
+
 ## با یک نسخهٔ جدید از grist-core به‌روز کردن
 
-`bin/update.sh` کار را انتخاب می‌کند: اگر upstream هیچ‌کدام از ۱۴ فایل دست‌خوردهٔ ما را لمس نکرده
+`bin/update.sh` کار را انتخاب می‌کند: اگر upstream هیچ‌کدام از ۲۵ فایل دست‌خوردهٔ ما را لمس نکرده
 باشد، لایه را کپی می‌کند (بدون ادغام، بدون patch)؛ اگر لمس کرده باشد، patch را سه‌طرفه ادغام
 می‌کند و فقط محل‌های واقعاً متعارض را گزارش می‌دهد.
 
@@ -184,7 +210,7 @@ UPSTREAM_URL=/tmp/grist-mirror WORK_DIR=/tmp/grist-test bin/checkout.sh v1.7.22
   `RichText`/توضیحات ترجمه یا تبدیل نمی‌شوند.
 - آرایهٔ ستون‌های `GridView` عمداً آینه نشده؛ `Rtl.css` فقط روی سلکتورهای پایدار کار می‌کند نه
   هندسهٔ محاسبه‌شدهٔ گرید (`.grid_view_data` و ردهٔ اسکرول جهتشان `ltr` می‌ماند).
-- ترجمهٔ `fa` کلمات کلیدی‌اش با `en` یکی است (۱۹۵ گروه / ۱۴۵۸ کلید client و ۱۳ کلید server)؛
+- ترجمهٔ `fa` کلمات کلیدی‌اش با `en` یکی است (۱۹۵ گروه / ۱۴۷۱ کلید client و ۱۳ کلید server)؛
   اگر نسخهٔ جدید upstream کلید تازه‌ای اضافه کند، آن کلید در `fa` خالی می‌ماند و UI انگلیسی نشان
   می‌دهد — `yarn run translations` و سپس `node buildtools/sanitize_translations.js`.
 - صفحه‌های `static/*.html` به‌جز `static/app.html` هنوز `<html>` بدون `lang`/`dir` دارند (مستقل از
@@ -193,9 +219,25 @@ UPSTREAM_URL=/tmp/grist-mirror WORK_DIR=/tmp/grist-test bin/checkout.sh v1.7.22
 
 ## وضعیت آزمون
 
-`overlay/test/common/jalali.ts` (۳۰ آزمون) در `npm run test:common` می‌آید. در محیط توسعهٔ این
-بسته اجرا و سبز شده: `tsc --build tsconfig-prod.json` (rc=0)، build کامل webpack،
-`mocha _build/test/common/jalali.js` (۳۰ passing)،
-`mocha _build/test/common/{parseDate,ValueFormatter,RelativeDates}.js`
-و `_build/test/server/lib/{sendAppPage,ServerLocale}.js` (با هم ۳۲ passing)، و دو harness jsdom
-برای `JalaliDatePicker` (۱۶ بررسی DOM) و `LanguageDirection` (۱۵ حالت زبان).
+سه مجموعه آزمون در خودِ بسته هست:
+
+| مجموعه | چه را می‌سنجد | اجرا |
+| --- | --- | --- |
+| `test/common/jalali.ts` (۳۱ آزمون) | تبدیل، قالب‌بندی (از جمله فاصلهٔ بین تاریخ و ساعت)، پارس و gating جلالی | `yarn run test:common` |
+| `test/client/ui/GridViewMenusDateHelpers.ts` (۱۱ آزمون) | پیش‌نمایشِ دستیار تاریخ جلالی و اینکه هر فرمولِ `J*` واقعاً در سندباکس تعریف شده | `yarn run test:client` |
+| doctests داخل `sandbox/grist/functions/jalali.py` (۵۱ مثال) | خودِ توابع `J*` روی تاریخ‌های واقعی | `yarn run test:python` (یا `python -m unittest test_functions` در `sandbox/grist`) |
+
+در محیط توسعهٔ این بسته سبز شده‌اند: `tsc --build tsconfig.json` (rc=0)، `eslint` روی همهٔ
+فایل‌های دست‌خورده (rc=0)، build کامل webpack، `mocha _build/test/common/*.js` (۸۰۵ passing)،
+`mocha '_build/test/client/**/*.js'` (۲۵۱ passing)، `node buildtools/sanitize_translations.js`
+(rc=0) و ۱۵۸ تست سندباکس پایتون (OK).
+
+دو نکتهٔ آزمون:
+- `mocha _build/test/common/*.js _build/test/client/**/*.js` را **با هم** اجرا نکنید:
+  `test/common/RelativeDates.ts` و `test/client/ui/RelativeDatesOptions.ts` هر دو
+  `DEPS.getCurrentTime` را با sinon stub می‌کنند و در یک پروسهٔ مشترک «already wrapped» می‌دهد.
+  این از upstream است و هیچ دستور رسمیِ مخزن هر دو را با هم صدا نمی‌زند.
+- آزمون‌های مرورگری (`test/nbrowser/CalendarView.ts` و `GridViewNewColumnMenuDateHelpers.ts`)
+  در این بسته اجرا نشده‌اند چون مرورگری در محیط نبود؛ سندباکسِ توابع `J*` و پیش‌نمایش‌ها با یک
+  harness جدا (پایتون ↔ Node) روی ۳۹ فرمول × ۱۴ تاریخ مقایسه و یکسان پیدا شدند، و تبدیل پایتون
+  با `app/common/jalali.ts` روی ۷۰٬۰۰۰ روز (از ۱۹۰۰) بایت‌به‌بایت برابر است.
