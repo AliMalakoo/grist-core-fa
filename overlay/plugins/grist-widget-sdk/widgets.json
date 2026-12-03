@@ -1,0 +1,258 @@
+[
+  {
+    "name": "Attachment viewer",
+    "url": "attachment-viewer/0.2.3/",
+    "widgetId": "@grist-widgets/attachment-viewer/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "The selected row's files shown large, images and PDFs in the widget; or every row's files in a gallery.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Bulk editor",
+    "url": "bulk-editor/0.2.4/",
+    "widgetId": "@grist-widgets/bulk-editor/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Set one column to one value on every row the section shows, after a confirmation, in one action you can undo.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Chart builder",
+    "url": "chart-builder/0.3.4/",
+    "widgetId": "@grist-widgets/chart-builder/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Bar, line, area, pie, radar or combined charts of a table, grouped by a column, in the theme's colours.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Document template",
+    "url": "document-template/0.2.4/",
+    "widgetId": "@grist-widgets/document-template/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "One document per row (a quote, a certificate, a letter) from an HTML template with the columns as placeholders; or one for all rows. Print it, or save it as PDF.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Duplicate finder",
+    "url": "duplicate-finder/0.3.4/",
+    "widgetId": "@grist-widgets/duplicate-finder/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Find the rows that are the same on key columns, exactly or approximately, and merge them; with a data-quality report per column.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "File uploader",
+    "url": "file-uploader/0.2.3/",
+    "widgetId": "@grist-widgets/file-uploader/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Drop files onto the selected row's attachments, within the types and size its owner allows.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Gantt chart",
+    "url": "gantt/0.5.0/",
+    "widgetId": "@grist-widgets/gantt/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Tasks on a timeline, grouped and in rows; drag a bar to move it, or its ends to change its dates.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-30T00:00:00.000Z"
+  },
+  {
+    "name": "Grouped view",
+    "url": "grouped-view/0.3.5/",
+    "widgetId": "@grist-widgets/grouped-view/v0",
+    "published": true,
+    "accessLevel": "read table",
+    "renderAfterReady": false,
+    "description": "Rows grouped by a column, with counts and totals; with a second column, a pivot table. Clicking a group filters the linked widgets.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Kanban board",
+    "url": "kanban-board/0.3.4/",
+    "widgetId": "@grist-widgets/kanban-board/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Move cards between status columns by dragging, or with the arrow keys.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Mail merge",
+    "url": "mail-merge/0.3.4/",
+    "widgetId": "@grist-widgets/mail-merge/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "A personal e-mail for each row the section shows, from a subject and a body with the row's columns in them, opened in the person's own mail app, Gmail or Outlook.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Map",
+    "url": "map/0.3.4/",
+    "widgetId": "@grist-widgets/map/v0",
+    "published": true,
+    "accessLevel": "read table",
+    "renderAfterReady": false,
+    "description": "Rows as points by their coordinates, coloured by category and clustered; or countries coloured by a value. Clicking a point selects its row.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Mermaid diagram",
+    "url": "mermaid-diagram/0.3.4/",
+    "widgetId": "@grist-widgets/mermaid-diagram/v0",
+    "published": true,
+    "accessLevel": "read table",
+    "renderAfterReady": false,
+    "description": "A Mermaid diagram written in the selected row's cell, or a flowchart drawn from the rows' From and To columns.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Record editor",
+    "url": "record-editor/0.2.4/",
+    "widgetId": "@grist-widgets/record-editor/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Edit the selected row in a form, each field typed by its column, with Save and Cancel; or add a row.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Record selector",
+    "url": "record-selector/0.2.3/",
+    "widgetId": "@grist-widgets/record-selector/v0",
+    "published": true,
+    "accessLevel": "read table",
+    "renderAfterReady": false,
+    "description": "Find a row by typing part of its name, and pick it: linked widgets follow.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Schema viewer",
+    "url": "schema-viewer/0.2.2/",
+    "widgetId": "@grist-widgets/schema-viewer/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "An entity-relationship diagram of the document: its tables, their columns and the references between them, with the schema as text for an AI.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
+    "name": "Signature pad",
+    "url": "signature-pad/0.2.3/",
+    "widgetId": "@grist-widgets/signature-pad/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "Have the selected row signed on a tablet, a phone or with a mouse; the signature is saved as an image with the signer's name and the time.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  }
+]

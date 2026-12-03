@@ -4,7 +4,7 @@
 
 ما یک ایمیج از صفر نمی‌نویسیم. `bin/docker-build.sh` فقط این کار را می‌کند:
 
-1. `bin/checkout.sh` → یک grist-core تمیز در نسخهٔ قفل‌شده + ۱۹ فایل لایهٔ فارسی رویش.
+1. `bin/checkout.sh` → یک grist-core تمیز در نسخهٔ قفل‌شده + ۳۲۶ فایل لایهٔ فارسی رویش.
 2. یک `ext/` خالی ساختن (پایین‌تر توضیح).
 3. `docker build work/grist-core` → **همان داکرفایل خودِ grist-core** را اجرا می‌کند.
 
@@ -53,6 +53,25 @@ export GRIST_SESSION_SECRET="$(openssl rand -base64 24)"
 docker compose up -d
 ```
 
+## ویجت‌های سفارشی (آفلاین)
+
+گالری «Add widget» بدون اینترنت کار می‌کند: ۱۶ ویجت کاتالوگ gristwidgets.com به‌صورت built-in
+plugin زیر `plugins/grist-widget-sdk/` سوار می‌شوند و با `COPY plugins /grist/plugins`
+(داکرفایل بالادستی) داخل ایمیج می‌روند. `/api/widgets` → ۲۰۰ با همان ۱۶ ویجت. دو تنظیم لازم
+برای یک باکس تک‌منظوره (هر دو در `docker-compose.yml` ست شده‌اند):
+
+| متغیر | چرا |
+| --- | --- |
+| `GRIST_TRUST_PLUGINS=true` | ویجت‌ها روی همان پورت و origin سرو می‌شوند؛ بدون آن Grist روی پورت untrusted جدا (پیش‌فرض `0` = رندوم و منتشرنشده) کار می‌کند و iframeها شکست می‌خورند. با `true`، کوکی‌های نشست برای ویجت‌ها هم در دسترس‌اند — ویجت‌های گنجانده‌شده کد خودمان هستند. |
+| `APP_HOME_URL` | نشانی‌ای که در مرورگر باز می‌کنید (پیش‌فرض `http://localhost:8484`)؛ لینک iframeها و origin صفحهٔ boot از روی آن ساخته می‌شود. اگر سایت را روی دامنه/آی‌پی دیگر می‌بینید، حتماً همین را بگذارید (مثلاً `http://192.168.1.10:8484`)، وگرنه ویجت‌ها ۴۰۴ می‌گیرند. |
+
+اگر جداسازیِ کامل ویجت‌ها را می‌خواهید: دو خط بالا را بردارید، پورت دومی (مثلاً 8485) منتشر
+کنید و `GRIST_UNTRUSTED_PORT: "8485"` + `APP_UNTRUSTED_URL: http://<host>:8485` بگذارید
+(پورت دوم باید از مرورگر قابل‌دسترسی باشد).
+
+`GRIST_WIDGET_LIST_URL` دیگر پیش‌فرض ندارد؛ برای کاتالوگ ریموت (نیازمند اینترنت و گیت‌هاب)
+خودتان ستش کنید.
+
 ## چیزهایی که باید بدانید
 
 | موضوع | توضیح |
@@ -60,6 +79,7 @@ docker compose up -d
 | رم | مرحلهٔ `tsc` در بیلد، ~۴ گیگ رم آزاد می‌خواهد (روی ۲ گیگ، پروسه کشیده/کشته می‌شود — در همین سندباکس تجربه شد). اگر سرورتان کوچک است، ایمیج را روی لپ‌تاپ بسازید و با `docker save` / `docker load` منتقل کنید. |
 | داده | همه‌چیز در volume `grist-fa-persist` است: `/persist/docs` و `/persist/home.sqlite3` (متغیرهای `GRIST_DATA_DIR`/`GRIST_INST_DIR`/`TYPEORM_DATABASE` را خودِ داکرفایل بالادستی ست کرده). پشتیبان‌گیری = گرفتن همان volume. |
 | `GRIST_SESSION_SECRET` | در `docker-compose.yml` روی `change-me-please` است؛ عوضش کنید. اگر ست نشود، grist-core یک مقدار پیش‌فرض دارد (`app/server/lib/ICreate.ts:201`) که برای محیط واقعی قابل اتکا نیست. |
+| ویجت‌های آفلاین | `GRIST_TRUST_PLUGINS=true` و `APP_HOME_URL` را در compose ست کرده‌ایم؛ برای توضیح کامل بخش «ویجت‌های سفارشی (آفلاین)» را ببینید. اگر هاست را عوض کردید، `APP_HOME_URL` را هم عوض کنید. |
 | بیلد با compose | عمدتاً در `docker-compose.yml` بخش `build:` ندارد: بیلد باید `ext` context را بگیرد و آن کار `bin/docker-build.sh` است. `docker compose up -d --build` نخواهد ساخت. |
 | آپدیت | `git pull && ./bin/docker-build.sh v1.7.30 && docker compose up -d`. اگر بالادستی فایل‌های ما را لمس کرده باشد، `docker-build.sh` اول merge را تمیز رد می‌کند و درگیری را نشان می‌دهد — قبل از build. |
 | ایمیجِ تازه نیست | `docker compose up -d` همان ایمیج `grist-core-fa:latest` را اجرا می‌کند؛ تا `docker-build.sh` را نزده‌اید، تغییری نمی‌بینید. |

@@ -9,13 +9,18 @@ app/client/ui/JalaliDatePicker.ts app/client/ui/Rtl.css
 test/common/jalali.ts
 ```
 
-بقیه (۱۴ فایل) دست‌خورده‌اند و hookهایشان در زیر آمده — این تنها چیزی است که باید بعد از هر
+و یک دایرکتوریِ جدیدِ کامل: `plugins/grist-widget-sdk/` — ۳۰۱ فایل ویجت‌های آفلاینِ gristwidgets.com
+که به‌صورت built-in plugin کنار سورس سوار می‌شوند (کاتالوگ گالری «Add widget» بدون اینترنت).
+
+بقیه (۲۰ فایل) دست‌خورده‌اند و hookهایشان در زیر آمده — این تنها چیزی است که باید بعد از هر
 update بازبینی شود. برای پیداکردن هر hook در نسخهٔ جدید به نام نماد grep کنید نه شمارهٔ خط:
 
 ```bash
 cd work/grist-core
 grep -rn "jalali\|Jalali\|languageDir\|grist-rtl" app/common/ValueFormatter.ts app/client/models/DocModel.ts \
   app/client/lib/localization.ts app/server/lib/sendAppPage.ts app/common/parseDate.ts
+grep -rn "PERSIAN_CURRENCY_LABELS\|_currencySymbols\|data-open\|GRIST_WIDGET_LIST_URL" \
+  app/common/NumberFormat.ts app/common/NumberParse.ts app/client/ui/PagePanels.ts stubs/app/server/server.ts
 ```
 
 ## ۱. `app/common/ValueFormatter.ts` — نمایش
@@ -145,15 +150,105 @@ hook: در `getFullOptions()` — `weekStart: "sat"` (MomentJS شمارهٔ رو
 > پایین همین صفحه آن را می‌شمارد. `test/server/lib/sendAppPage.ts` هم افزوده شده تا
 > `lang`/`dir`/`data-calendar` سمت سرور بدون مرورگر آزمایش شود.
 
+## ۱۰. `app/common/NumberFormat.ts` + `app/common/ValueFormatter.ts` — ریال و تومان
+
+hook: `PERSIAN_CURRENCY_LABELS` (`IRR → ریال`، `IRT → تومان`) + `getPersianCurrencyLabel` در
+`NumberFormat.ts`. `buildNumberFormat` برای این دو کد `style: currency` را برمی‌دارد و به‌جایش
+تقسیم‌بندی و `useGrouping` می‌گذارد (واژهٔ واحد را خودش چاپ می‌کند)، و اگر `decimals`/`maxDecimals`
+ست نشده باشند اعشار را ۰ می‌گذارد. `NumericFormatter` (ValueFormatter.ts) واژه را با یک فاصله
+به انتهای رشته می‌چسباند؛ در RTL cell به لطف `unicode-bidi: embed` و dir خود سلول، واژه سمت
+چپ عدد قرار می‌گیرد. Excel export (`app/server/lib/ExcelFormatter.ts`) با نماد خام کد پیش می‌رود
+(`"IRT "#,##0.000`) — بدون خطا، ولی بی‌فارسی.
+
+> **Rationale:** Intl کد `IRT` را نمی‌شناسد (echo می‌کند) و `IRR` را در لوکیل‌های غیر فارسی با
+> خودِ کد نمایش می‌دهد؛ واژهٔ فارسی همیشه «بعد از عدد با یک فاصله» است — نزدیک‌ترین کاری که
+> CLDR/fa می‌کند را تقلید می‌کند.
+>
+> **Check:** `mocha _build/test/common/ValueFormatter.js` و `NumberParse.js`. اگر upstream
+> `parseNumMode` را عوض کرد، مصرف‌کنندهٔ اصلی آن `NumberParse` است — به‌جای تغییر امضا،
+> override را در `buildNumberFormat` نگه دارید.
+
+## ۱۱. `app/common/NumberParse.ts` — parser چند-نمادی برای ارزهای ایرانی
+
+hook: فیلد خصوصی `_currencySymbols` — هر دو نمادی که Intl آن لوکیل برمی‌گرداند و واژهٔ فارسی
+که Grist می‌نویسد (برای `IRT` Intl هیچی ندارد، فقط `"IRT"` echo می‌کند). `parse()` هر کدام که
+در رشته دیده شد را حذف می‌کند و `isCurrency` را ست می‌کند. `currencySymbol` عمومی همان واژهٔ
+فارسی را نشان می‌دهد (تست‌های بالادستی `isNotEmpty` می‌خواهند).
+
+> **Rationale:** parser باید خروجی خودِ Grist («…تومان») را هم بخواند، نه فقط خروجی Intl را؛
+> وگرنه edit/round-trip سلول‌های پادریال/تومان همیشه ارز را از دست می‌دهد.
+>
+> **Check:** `mocha _build/test/common/NumberParse.js` — شامل `az-IR` (Intl=`IRR`)، `fa-IR`
+> (Intl=`ریال`)، و round-trip `۱٬۲۳۴٬۵۶۷ تومان ↔ 1234567`.
+
+## ۱۲. `app/common/Locales.ts` — خودِ واحد تومان
+
+hook: بعد از لود شدن `currencies` از CLDR، آبجکت `{ code: "IRT", name: "Iranian Toman" }` اضافه
+می‌شود تا در فهرست انتخاب ارز سند دیده شود. `IRT` استاندارد ISO 4217 نیست.
+
+> **Check:** در Document Settings → Currency باید گزینهٔ Iranian Toman دیده شود و انتخابش
+> در ستون Numeric با numMode currency چاپ `تومان` بدهد.
+
+## ۱۳. `app/client/components/GridView.ts` — دستهٔ resize در RTL
+
+hook: آرگومان‌های `makeResizable` برای هدر انتخاب‌شده در RTL: `{ handles: "w", isFlex: true }`.
+jQuery UI `w` (west) را لبهٔ چپ می‌داند؛ `isFlex` باعث می‌شود flex-item فقط width بگیرد نه `left`.
+بدون این، دستهٔ ریسایز ستون در RTL روی لبهٔ نادرست (یا با anchor روی گایدِ اشتباه) قرار می‌گرفت.
+
+> **Check:** در نمونهٔ RTL، دستهٔ ریسایز ستون روی لبهٔ **چپ** است و ستون هنگام drag فقط
+> گشاد/تنگ می‌شود.
+
+## ۱۴. `app/client/ui/PagePanels.ts` + `app/client/ui/Rtl.css` — دکمۀ باز/بستن پنل و سلول‌های عدد
+
+hook: دکمهٔ بازکنندهٔ پنل attribute `data-open` می‌گیرد (PagePanels.ts)؛ قانون `Rtl.css`
+`html[dir="rtl"] [style*="--icon-PanelLeft"][data-open], …` آینهٔ چرخش بازشده را برمی‌گرداند
+(بالاگرادی upstream با کلاس generic rotate 180 می‌زند که mirror ما را خنثی می‌کرد). رول‌های
+`.field_clip.numbox` از `text-align: end` به `direction: rtl; text-align: right` تغییر کرد تا
+واژهٔ ارز فارسی سمت چپ عدد بنشیند.
+
+> **Check:** `grep -n "data-open" app/client/ui/PagePanels.ts` و `grep -c 'html\[dir="rtl"\]' app/client/ui/Rtl.css` (≈۱۱۱).
+
+## ۱۵. `stubs/app/server/server.ts` + `app/server/lib/sendAppPage.ts` — گالری ویجت آفلاین
+
+hook: `setDefaultEnv("GRIST_WIDGET_LIST_URL", commonUrls.gristLabsWidgetRepository)` حذف شد —
+manifest روی github.com از این شبکه قابل دستیابی نیست و `/api/widgets` را ۵۰۰ می‌کرد.
+`makeGristConfig` در `sendAppPage.ts`: وقتی `GRIST_TRUST_PLUGINS` روشن است `pluginUrl` را برابر
+`homeUrl` (بدون slash انتهایی) ست می‌کند — وگرنه کلاینت iframe را به `plugins.invalid` می‌ساخت.
+
+> **Rationale:** ویجت‌های کاتالوگ `gristwidgets.com` به‌صورت built-in plugin کنار کد ما قرار
+> گرفته‌اند (`plugins/grist-widget-sdk/`)، پس گالری کاملاً آفلاین است؛ برای کاتالوگ ریموت
+> می‌توان `GRIST_WIDGET_LIST_URL` را صریحاً ست کرد.
+>
+> **Check:** `curl -c /tmp/cj -b /tmp/cj $HOST/api/widgets` → ۲۰۰ با ۱۶ ویجت؛ و `<html …>` صفحه
+> شامل `"pluginUrl":"<origin>"` (نه `plugins.invalid`) باشد.
+
+## ۱۶. `plugins/grist-widget-sdk/` — خودِ کاتالوگ آفلاین
+
+hook: ۱۶ ویجت ساخته‌شده (نسخه‌ها در `widgets.json` و نام پوشه‌ها؛ `manifest.yml` تعریف built-in
+را می‌دهد). محتوا از شاخهٔ `widgets-dist` مخزن `ArthurBlanchon/grist-widget-sdk` گرفته شده و
+هیچ نشانی خارجی در runtime رفرنس نمی‌کند (بررسی شد: فقط assetهای relative و خود
+`grist-plugin-api.js` کنارشان).
+
+> **Check:** بعد از `./bin/checkout.sh`، فایل `plugins/grist-widget-sdk/manifest.yml` هست و
+> `verify.sh strict` روی آن‌ها ok می‌دهد؛ در ایمیج داکر هم `COPY plugins /grist/plugins` همین را
+> می‌برد. به‌روزرسانی ویجت‌ها = جایگزینی همان پوشه‌ها + `widgets.json`.
+
+## ۱۷. `docker-compose.yml` — استقرار تک‌باکس
+
+`GRIST_TRUST_PLUGINS=true` + `APP_HOME_URL` (پیش‌فرض `http://localhost:8484`) به compose اضافه شد؛
+کامنت‌ها هر دو مسیر (تک‌پورت امن‌شده با «کد خودمان» در برابر جداسازی با `GRIST_UNTRUSTED_PORT`/
+`APP_UNTRUSTED_URL`) را توضیح می‌دهند.
+
 ## قبل از هر انتشار، این فهرست را ببینید
 
 ```bash
 cd work/grist-core
 node buildtools/sanitize_translations.js                       # rc=0
 node buildtools/write_static_locales.js assets/locales ext/assets/locales
-yarn run test:common
+yarn run build                                                 # sanitize + tsc + webpack، rc=0
+yarn run test:common                                           # ۸۷۴ passing
 yarn run lint
-grep -c 'html\[dir="rtl"\]' app/client/ui/Rtl.css            # ۱۱۰ قاعده؛ نباید صفر شود
+grep -c 'html\[dir="rtl"\]' app/client/ui/Rtl.css            # ۱۱۱ قاعده؛ نباید صفر شود
 grep -rn 'grid_view_data\|\.column_names' app/client/ui/Rtl.css | head -3   # هندسهٔ گرید آینه نشده
 python3 - <<'PY'
 import json

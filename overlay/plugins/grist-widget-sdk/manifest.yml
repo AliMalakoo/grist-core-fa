@@ -1,0 +1,11 @@
+# Offline custom widgets from the grist-widget-sdk catalog (https://gristwidgets.com/widgets/).
+#
+# The catalog's widgets are copied into this plugin so they are served by Grist itself, from
+# /widgets/builtIn/grist-widget-sdk/, and need no network access at run time. To update them,
+# download the matching folders of the `widgets-dist` branch of
+# https://github.com/ArthurBlanchon/grist-widget-sdk and the entries in widgets.json below.
+name: grist-widget-sdk catalog
+version: 1.0.0
+description: Offline custom widgets from the grist-widget-sdk catalog, served by Grist itself.
+components:
+  widgets: widgets.json

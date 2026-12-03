@@ -104,8 +104,15 @@ export async function redactActivation(
 
 export function makeGristConfig(options: MakeGristConfigOptions): GristLoadConfig {
   const { homeUrl, extra, baseDomain, req, server } = options;
-  // .invalid is a TLD the IETF promises will never exist.
-  const pluginUrl = process.env.APP_UNTRUSTED_URL || "http://plugins.invalid";
+  // .invalid is a TLD the IETF promises will never exist. When plugins are trusted they are
+  // served from the home origin itself (FlexServer.finalizePlugins does the same), so the boot
+  // page must advertise that origin instead of plugins.invalid.
+  // The client interpolates the origin straight into iframe URLs and appends a port when
+  // the URL has no explicit one, so a trailing slash would corrupt them.
+  const trustedHome = homeUrl?.replace(/\/+$/, "");
+  const pluginUrl = process.env.APP_UNTRUSTED_URL ||
+    (isAffirmative(process.env.GRIST_TRUST_PLUGINS) ? trustedHome : undefined) ||
+    "http://plugins.invalid";
   const pathOnly = (process.env.GRIST_ORG_IN_PATH === "true") ||
     (homeUrl && new URL(homeUrl).hostname === "localhost") || false;
   const mreq = req as RequestWithOrg | undefined;

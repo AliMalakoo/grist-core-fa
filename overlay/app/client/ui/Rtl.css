@@ -96,12 +96,6 @@ html[dir="rtl"] .g_record_detail_value {
   unicode-bidi: plaintext;
 }
 
-/* Numbers stay left-to-right inside RTL text; they are Latin-script data in a Persian document. */
-html[dir="rtl"] .field_clip.numbox {
-  unicode-bidi: embed;
-  text-align: end;
-}
-
 /* Column headers: right-aligned, but the resize handle and menu button keep their side. */
 html[dir="rtl"] .column_name .g-column-label {
   direction: rtl;
@@ -316,6 +310,48 @@ html[dir="rtl"] [style*="--icon-Expand"] {
   transform: scaleX(-1);
 }
 
+/*
+ * The left/right panel openers flip the same way, plus they rotate a further 180° horizontally
+ * when the panel opens (upstream adds rotateY(180deg) -- i.e. a second horizontal flip -- via a
+ * generated class, which the static mirror above would otherwise outrank). The opener carries a
+ * data-open attribute when its panel is open (see PagePanels.ts); undoing the mirror there makes
+ * the icon flip back on toggle, exactly as in the LTR interface: closed shows the mirrored arrow
+ * (the expansion direction), open shows it rotated back.
+ */
+html[dir="rtl"] [style*="--icon-PanelLeft"][data-open],
+html[dir="rtl"] [style*="--icon-PanelRight"][data-open] {
+  transform: none;
+}
+
+/*
+ * The collapsed navigation strip docks on the inline-start edge (the right edge in RTL), and
+ * when it expands on hover it must open on that same edge rather than jump to the opposite side
+ * of the window. Upstream anchors with inset-inline-start, which already means "right" in RTL --
+ * pin the physical anchor explicitly, so the flyout stays pinned to the strip's own side even if
+ * something above it in the cascade (an embedding host page, a global direction override, or a
+ * browser resolving logical properties differently) disturbs that.
+ *
+ * The generated styled() class names are not stable, so match the state suffix with an attribute
+ * substring selector: .test-left-panel comes from testId("left-panel") in PagePanels.ts, and
+ * cls("-overlap"/"-open", ...) appends a "-overlap"/"-open" suffix to the generated class token.
+ */
+html[dir="rtl"] .test-left-panel[class*="-overlap"] {
+  left: auto;
+  right: 0;
+}
+
+@media (max-width: 767.98px) {
+  html[dir="rtl"] .test-left-panel {
+    left: auto;
+    right: -255px; /* same offset as inset-inline-start in upstream's mediaSmall rule, spelled out */
+  }
+  html[dir="rtl"] .test-left-panel[class*="-open"] {
+    left: auto;
+    right: 0;
+    visibility: visible;
+  }
+}
+
 /* ------------------------------------------------------------------------- *
  * 6. Numbers and digits
  * ------------------------------------------------------------------------- */
@@ -326,7 +362,15 @@ html[dir="rtl"] [style*="--icon-Expand"] {
  * app/common/jalali.ts writes with Persian digits, must not be re-mirrored: a run of digits inside
  * RTL text is handled by the bidirectional algorithm already.
  */
-html[dir="rtl"] .field_clip.numbox,
+/* Numeric cells read right-to-left so the bidirectional algorithm sees the currency word of a
+ * Persian-currency column (ریال/تومان, appended to the number by app/common/NumberFormat.ts) on
+ * the LEFT of the digits. The block still hugs the right edge (text-align: right replaces the
+ * old ltr + end alignment); the digits themselves stay left-to-right inside. */
+html[dir="rtl"] .field_clip.numbox {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: embed;
+}
 html[dir="rtl"] .numeric_input,
 html[dir="rtl"] input[type="number"] {
   direction: ltr;

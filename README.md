@@ -2,7 +2,8 @@
 
 این مخزن **انشعاب (fork) کامل grist-core نیست**. فقط فایل‌هایی را نگه می‌دارد که برای فارسی‌سازی
 لازمند — تقویم جلالی، چیدمان راست‌به‌چپ، ویرایشگر تاریخ جلالی، و کاتالوگ ترجمهٔ `fa` (که
-grist-core از Weblate دارد و ما گسترشش می‌دهیم) — به‌همراه
+grist-core از Weblate دارد و ما گسترشش می‌دهیم)، واحدهای پولی ریال/تومان، و ۱۶ ویجت سفارشی
+آفلاین از کاتالوگ gristwidgets.com — به‌همراه
 اسکریپت‌هایی که همین لایه را روی **آخرین نسخهٔ خودِ grist-core** سوار می‌کنند.
 
 وقتی upstream یک فایل را تغییر دهد، اسکریپت‌ها آن فایل را از نسخهٔ شما نمی‌گیرند؛ تغییر upstream
@@ -11,8 +12,8 @@ grist-core از Weblate دارد و ما گسترشش می‌دهیم) — به�
 
 | مسیر | توضیح |
 | --- | --- |
-| `overlay/` | ۱۹ فایل لایهٔ فارسی، در همان مسیر داخل مخزن grist-core (۵ جدید + ۱۴ دست‌خورده) |
-| `patch/fa-modified.patch` | diff همان ۱۴ فایل دست‌خورده؛ ۵ فایل جدید کپی می‌شوند، نه ادغام |
+| `overlay/` | ۳۲۶ فایل لایهٔ فارسی، در همان مسیر داخل مخزن grist-core (۲۰ دست‌خورده + ۳۰۶ جدید؛ ۳۰۱ تا از آن‌ها ویجت‌های آفلاینِ `plugins/grist-widget-sdk/`) |
+| `patch/fa-modified.patch` | diff همان ۲۰ فایل دست‌خورده؛ فایل‌های جدید کپی می‌شوند، نه ادغام |
 | `patch/files.txt` + `added/modified` | فهرست فایل‌ها؛ اسکریپت‌ها از همین فهرست کار می‌کنند |
 | `UPSTREAM.lock` | نسخه‌ای که این لایه روی آن ساخته/آزمایش شده (`v1.7.22`) |
 | `bin/checkout.sh` | grist-core را در نسخهٔ خواسته‌شده می‌گیرد و لایه را سوار می‌کند |
@@ -69,7 +70,7 @@ cd grist-core-fa
 chmod +x bin/*.sh          # فقط اگر به‌جای clone، ZIP دانلود کرده‌اید (ZIP بیت اجرا نگه نمی‌دارد)
 
 # ۲) grist-core را در نسخهٔ قفل‌شده بگیر و لایه را سوار کن
-./bin/checkout.sh          # -> work/grist-core، خروجی: ۱۹ خط ok
+./bin/checkout.sh          # -> work/grist-core، خروجی: ۳۲۶ خط ok
 cd work/grist-core
 
 # ۳) نصب و build (همان چهار خطِ رسمی خودِ grist-core، با yarn)
@@ -106,9 +107,40 @@ yarn start                        # http://localhost:8484
 اگر «فارسی» در فهرست زبان‌ها نبود، یعنی `write_static_locales.js` اجرا نشده — یک `yarn run build`
 دیگر آن را می‌سازد (فهرست زبان‌ها از `gristConfig.supportedLngs` می‌آید).
 
+## ریال و تومان
+
+ستون Numeric با «حالت نمایش = واحد پولی» کدهای `IRR` (ریال) و `IRT` (تومان) را به‌صورت
+واژهٔ فارسی بعد از عدد چاپ می‌کند (`۱٬۲۳۴٬۵۶۷ تومان`) و به‌طور پیش‌فرض ۰ رقم اعشار دارد؛
+`IRT` استاندارد ISO 4217 نیست و در فایل‌های upstream نیست، پس ما آن را به فهرست ارزها
+(`app/common/Locales.ts`) اضافه کردیم تا قابل انتخاب باشد. در سند با locale فارسی، ارقام
+فارسی نمایش داده می‌شوند. نوشتن دوبارهٔ خروجی (round-trip) هم تضمین شده: parser هر دو واژهٔ
+فارسی و نمادی که Intl آن لوکیل برمی‌گرداند (مثلاً `IRR` در az-IR) را می‌شناسد. Excel
+export نماد را مثل قبل به‌صورت کد خام می‌نویسد (`"IRT "#,##0.000`) — بدون خطا، ولی واژهٔ
+فارسی نیست.
+
+## ویجت‌های سفارشی (آفلاین)
+
+گالری ویجت‌های سفارشی («Add widget» → Custom) بدون دسترسی به اینترنت کار می‌کند. کاتالوگ
+`gristwidgets.com` — فقط ویجت‌های ساخته‌شدهٔ آن — به‌صورت یک built-in plugin زیر
+`plugins/grist-widget-sdk/` در خود درخت overlay شده است؛ Grist خودش آن‌ها را از
+`/widgets/builtIn/grist-widget-sdk/...` سرو می‌کند و `/api/widgets` همان ۱۶ ویجت را برمی‌گرداند.
+`GRIST_WIDGET_LIST_URL` دیگر پیش‌فرض ندارد (حذف پیش‌فرض گیت‌هاب، که از این شبکه قابل
+دستیابی نبود و گالری را ۵۰۰ می‌کرد)؛ برای کاتالوگ ریموت می‌توانید آن را ست کنید.
+
+`docker-compose.yml` همین را برای یک هاستِ تک‌مأموریتی تنظیم می‌کند: `GRIST_TRUST_PLUGINS=true`
+(ویجت‌ها روی همان پورت سرو می‌شوند؛ کوکی‌های نشست برای ویجت‌ها هم در دسترس است — ویجت‌ها
+کد خودمان هستند) و `APP_HOME_URL` (نشانی‌ای که در مرورگر باز می‌کنید؛ اگر خالی بماند
+`http://localhost:8484`). اگر مرورگرتان از آن هاست دیگری سایت را می‌بیند، `APP_HOME_URL`
+را آنجا بگذارید، وگرنه iframe ویجت‌ها ۴۰۴ می‌گیرند. اگر از جداسازی کاملِ ویجت‌ها می‌خواهید،
+آن دو خط را بردارید، پورت دومی منتشر کنید و `GRIST_UNTRUSTED_PORT` و `APP_UNTRUSTED_URL`
+را به‌جایش بگذارید — پورت دوم باید برای مرورگر قابل‌دسترسی باشد.
+
+تنظیمات همان با احتیاط به شما سپرده شده: ویجت‌های گالری کد خودمان هستند؛ اگر در آینده
+ویجت دلخواهِ شخص ثالث اضافه کنید، جداسازی (untrusted port/subdomain) را جدی بگیرید.
+
 ## با یک نسخهٔ جدید از grist-core به‌روز کردن
 
-`bin/update.sh` کار را انتخاب می‌کند: اگر upstream هیچ‌کدام از ۱۴ فایل دست‌خوردهٔ ما را لمس نکرده
+`bin/update.sh` کار را انتخاب می‌کند: اگر upstream هیچ‌کدام از ۲۰ فایل دست‌خوردهٔ ما را لمس نکرده
 باشد، لایه را کپی می‌کند (بدون ادغام، بدون patch)؛ اگر لمس کرده باشد، patch را سه‌طرفه ادغام
 می‌کند و فقط محل‌های واقعاً متعارض را گزارش می‌دهد.
 
@@ -183,19 +215,28 @@ UPSTREAM_URL=/tmp/grist-mirror WORK_DIR=/tmp/grist-test bin/checkout.sh v1.7.22
 - ذخیرهٔ داده همان **میلادیِ UTC** است؛ جلالی فقط نمایش و ورودی است. تاریخ‌های متنی داخل
   `RichText`/توضیحات ترجمه یا تبدیل نمی‌شوند.
 - آرایهٔ ستون‌های `GridView` عمداً آینه نشده؛ `Rtl.css` فقط روی سلکتورهای پایدار کار می‌کند نه
-  هندسهٔ محاسبه‌شدهٔ گرید (`.grid_view_data` و ردهٔ اسکرول جهتشان `ltr` می‌ماند).
+  هندسهٔ محاسبه‌شدهٔ گرید (`.grid_view_data` و ردهٔ اسکرول جهتشان `ltr` می‌ماند). ستون‌های RTL
+  دستهٔ resize در لبهٔ **چپ** است (`handles: "w"` در `GridView.ts`) — در `Rtl.css` با
+  `margin-inline-start` برای حاشیهٔ منطقی کنترل می‌شود.
+- صفحه‌های `static/*.html` به‌جز `static/app.html` هنوز `<html>` بدون `lang`/`dir` دارند (مستقل از
+  این لایه است؛ `index.js` هم template خود را بر اساس `gristConfig.singlePage` انتخاب می‌کند).
+- دسترسی به کاتالوگ کامل gristwidgets.com (+ نسخه‌های جدید‌تر) یا collaterial آنلاین ندارد؛
+  فقط همین ۱۶ ویجت گنجانده‌شده آفلاین کار می‌کنند.
 - ترجمهٔ `fa` کلمات کلیدی‌اش با `en` یکی است (۱۹۵ گروه / ۱۴۵۸ کلید client و ۱۳ کلید server)؛
   اگر نسخهٔ جدید upstream کلید تازه‌ای اضافه کند، آن کلید در `fa` خالی می‌ماند و UI انگلیسی نشان
   می‌دهد — `yarn run translations` و سپس `node buildtools/sanitize_translations.js`.
-- صفحه‌های `static/*.html` به‌جز `static/app.html` هنوز `<html>` بدون `lang`/`dir` دارند (مستقل از
-  این لایه است؛ `index.js` هم template خود را بر اساس `gristConfig.singlePage` انتخاب می‌کند).
 - تقویم سه‌ماههٔ Month view شمارهٔ روز جلالی ندارد؛ فقط هدر جلالی و شروع هفته شنبه.
 
 ## وضعیت آزمون
 
 `overlay/test/common/jalali.ts` (۳۰ آزمون) در `npm run test:common` می‌آید. در محیط توسعهٔ این
-بسته اجرا و سبز شده: `tsc --build tsconfig-prod.json` (rc=0)، build کامل webpack،
-`mocha _build/test/common/jalali.js` (۳۰ passing)،
-`mocha _build/test/common/{parseDate,ValueFormatter,RelativeDates}.js`
-و `_build/test/server/lib/{sendAppPage,ServerLocale}.js` (با هم ۳۲ passing)، و دو harness jsdom
-برای `JalaliDatePicker` (۱۶ بررسی DOM) و `LanguageDirection` (۱۵ حالت زبان).
+بسته اجرا و سبز شده: `yarn run build` (sanitize_translations + tsc + webpack)، **همهٔ تست‌های
+`test/common`: ۸۷۴ passing / ۱۵ pending / ۰ failing** — از جمله `NumberParse` با localeهای
+`fa-IR` و `az-IR` (ریال/تومان) و `ValueFormatter` برای ریال/تومان (بررسی شد که
+`۱٬۲۳۴٬۵۶۷ تومان`، `en-US` با IRR، اعداد منفی با پرانتز، `decimals=2` و round-trip parse
+درست‌اند). همچنین `_build/test/server/lib/{sendAppPage,ServerLocale}.js` (۱۰ passing)، و
+دو harness jsdom برای `JalaliDatePicker` (۱۶ بررسی DOM) و `LanguageDirection` (۱۵ حالت زبان).
+
+گالری ویجت‌های آفلاین روی نصب تازه به‌صورت زیر تأیید شده: `POST /boot/login` → ۲۰۴،
+`GET /api/widgets` → ۲۰۰ با ۱۶ ویجت (Attachment viewer … signature-pad)، و سرو شدن
+index.html و grist-plugin-api.js ویجت‌ها با `200` از همان origin.
