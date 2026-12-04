@@ -1,6 +1,12 @@
+app/client/components/CalendarView.ts
 app/client/components/CalendarWrapper.ts
+app/client/components/FormRenderer.ts
+app/client/components/FormRendererCss.ts
+app/client/components/GridView.ts
 app/client/lib/localization.ts
 app/client/models/DocModel.ts
+app/client/ui/ColumnFilterCalendarView.ts
+app/client/ui/JalaliCalendar.ts
 app/client/ui/JalaliDatePicker.ts
 app/client/ui/Rtl.css
 app/client/widgets/DateEditor.ts
@@ -15,5 +21,7 @@ app/common/parseDate.ts
 app/server/lib/sendAppPage.ts
 assets/locales/fa.client.json
 assets/locales/fa.server.json
+static/fonts/Vazirmatn-OFL.txt
+static/fonts/Vazirmatn-Variable.woff2
 test/common/jalali.ts
 test/server/lib/sendAppPage.ts

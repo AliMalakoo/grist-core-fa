@@ -1,6 +1,11 @@
+app/client/components/CalendarView.ts
 app/client/components/CalendarWrapper.ts
+app/client/components/FormRenderer.ts
+app/client/components/FormRendererCss.ts
+app/client/components/GridView.ts
 app/client/lib/localization.ts
 app/client/models/DocModel.ts
+app/client/ui/ColumnFilterCalendarView.ts
 app/client/widgets/DateEditor.ts
 app/client/widgets/DateTextBox.js
 app/client/widgets/DateTimeEditor.ts

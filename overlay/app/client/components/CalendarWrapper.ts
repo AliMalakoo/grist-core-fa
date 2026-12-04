@@ -2,6 +2,18 @@ import { CALENDAR_NAME, CalendarDate } from "app/client/components/CalendarSourc
 import { loadToastUICalendar, ToastUICalendarModule } from "app/client/lib/imports";
 import { detectCurrentLang, makeT } from "app/client/lib/localization";
 import { theme } from "app/client/ui2018/cssVars";
+import {
+  gregorianToJalali,
+  JALALI_MONTHS_FA,
+  JALALI_WEEKDAYS_FA,
+  JalaliDate,
+  jalaliMonthLength,
+  jalaliToday,
+  jalaliToGregorian,
+  jalaliWeekdayIndex,
+  shouldUseJalali,
+  toPersianDigits,
+} from "app/common/jalali";
 import { ColumnsToMap } from "app/plugin/CustomSectionAPI";
 
 import { Disposable, makeTestId, styled } from "grainjs";
@@ -34,6 +46,9 @@ export interface CalendarHost extends Disposable {
   onDelete(rowId: number): void;
   // The grid now shows a different date range, so the host can draw what belongs in it.
   onNavigate(): void;
+  // The grid now shows the same days under different cells (a Jalali month, or a view change), so
+  // nothing drawn before can be reused: throw everything away and draw the range again.
+  onRebuild?(): void;
 }
 
 /**
@@ -75,13 +90,27 @@ export class CalendarWrapper extends Disposable {
 
   // Hour-label format and grid start day follow the browser locale.
   private _timeFormat: TimeFormat = getLocaleTimeFormat();
-  private _weekStart: WeekStart = getLocaleWeekStart();
   // The last all-day-only value we sent to TUI, so we only call setOptions when it really changes.
   private _appliedAllDayOnly: boolean | null = null;
 
   // How many events each day of Day/Week could not show, keyed as in CalendarRenderer's dayKey.
   // Kept because TUI redraws the headers these are written into; see _paintHiddenCounts.
   private _hiddenPerDay = new Map<string, number>();
+
+  // Whether dates are written in the Jalali calendar, and whether the interface reads right to
+  // left. Both are decided once, from the interface language and the document direction; a change
+  // of language reloads the page, so nothing here has to follow one.
+  private _jalali = shouldUseJalali(null);
+  private _rtl = isRtlDocument();
+  private _weekStartIndex = weekStartToIndex(getLocaleWeekStart());
+
+  // The Jalali month the grid is showing, and the Gregorian surface its cells are carved from.
+  // Null in Day and Week, where the dates on the grid are the real ones.
+  private _monthGrid: JalaliMonthGrid | null = null;
+  private _surfaceMonth: Date | null = null;
+  // The day the grid is looking at, as a real date. In Month this is what the Jalali month is
+  // derived from, everywhere else it is simply TUI's own date.
+  private _focusDate: Date = new Date();
 
   private constructor(
     Ctor: ToastUICalendarModule["Calendar"],
@@ -92,7 +121,10 @@ export class CalendarWrapper extends Disposable {
     perspective: Perspective,
   ) {
     super();
-    const startDayOfWeek = weekStartToIndex(this._weekStart);
+    const startDayOfWeek = this._weekStartIndex;
+    this._surfaceMonth = findSixWeekMonth(startDayOfWeek);
+    this._focusDate = startOfDay(new Date());
+    this._monthGrid = this._buildMonthGrid(this._focusDate);
     this._calendar = new Ctor(this._container, {
       week: { taskView: false, startDayOfWeek },
       month: { startDayOfWeek },
@@ -117,6 +149,9 @@ export class CalendarWrapper extends Disposable {
       }],
     });
     this._wireEvents();
+    // Month draws a Jalali month on a Gregorian surface; put TUI on that surface before it renders
+    // anything, so the first frame is already the right shape.
+    this._syncSurface();
     this.onDispose(() => {
       this._calendar.destroy();
       this._clearSelectionOverlay();
@@ -137,10 +172,32 @@ export class CalendarWrapper extends Disposable {
    */
   public capsEventsPerDay(): boolean { return this._calendar.getViewName() !== "month"; }
 
-  public getDate(): TZDate { return this._calendar.getDate(); }
+  public getDate(): TZDate {
+    // In Month the grid holds a Jalali month drawn on a Gregorian surface, so TUI's own date is
+    // the surface's, which says nothing about what the user is looking at. Report the day the grid
+    // is really on; the host formats it and asks it for the visible range.
+    return this.tzDate(this._isJalaliMonth() ? this._monthStartDate() : this._calendar.getDate().toDate());
+  }
 
   // TUI takes a plain Date here as happily as a TZDate; its typings just name the wider union.
-  public setDate(date: Date | TZDate) { this._calendar.setDate(date); }
+  public setDate(date: Date | TZDate) {
+    const real = date instanceof Date ? date : date.toDate();
+    this._focusDate = real;
+    if (this._isJalaliMonth()) {
+      // The month on screen changes, but the surface does not: its cells are relabelled instead.
+      const previous = this._monthGrid;
+      const next = this._buildMonthGrid(real);
+      this._monthGrid = next;
+      this._syncSurface();
+      // A different month means every cell stands for a different day, so what is drawn no longer
+      // matches what the grid shows; ask for it again.
+      if (!previous || previous.jy !== next.jy || previous.jm !== next.jm) {
+        this._host.onRebuild?.();
+      }
+      return;
+    }
+    this._calendar.setDate(date);
+  }
 
   /**
    * The date range the grid currently shows, in milliseconds, with both ends included.
@@ -149,8 +206,17 @@ export class CalendarWrapper extends Disposable {
    * otherwise an event later in that day would count as out of view. We stretch a copy, because TUI
    * may hand back its own range-end object, and changing that would push the window forward on
    * every call.
+   *
+   * In Month with the Jalali calendar the cells are relabelled rather than moved, so the range TUI
+   * reports (the surface's own month) is not the range on screen; the Jalali month is.
    */
   public getVisibleRange(): { fromMs: number; toMs: number } {
+    if (this._isJalaliMonth() && this._monthGrid) {
+      const from = this._monthStartDate();
+      const to = addDays(from, this._monthGrid.length - 1);
+      to.setHours(23, 59, 59, 999);
+      return { fromMs: from.getTime(), toMs: to.getTime() };
+    }
     const end = this._calendar.getDateRangeEnd().toDate();
     end.setHours(23, 59, 59, 999);
     return { fromMs: this._calendar.getDateRangeStart().getTime(), toMs: end.getTime() };
@@ -164,13 +230,52 @@ export class CalendarWrapper extends Disposable {
 
   public changeView(view: Perspective) {
     this._calendar.changeView(view);
+    // Month and Week number their cells differently, so everything drawn under the old view has to
+    // be drawn again under the new one; asking for a rebuild does that, and the visible range
+    // reported by the new view decides what belongs on it.
+    if (this._jalali) {
+      if (view === "month") {
+        this._monthGrid = this._buildMonthGrid(this._focusDate);
+        this._syncSurface();
+      } else {
+        // Leaving Month: TUI has been sitting on the surface month, which is not the month the
+        // user was looking at. Take it to the day they were on, so Week starts from there.
+        this._monthGrid = null;
+        this._calendar.setDate(this._focusDate);
+      }
+      this._host.onRebuild?.();
+    }
     this.updateUIAfterNavigation();
   }
 
   // One method rather than three, because TUI's prev/next/today take no arguments and differ only
   // by name.
   public go(method: "prev" | "next" | "today") {
+    if (this._isJalaliMonth()) {
+      // A Jalali month neither starts nor ends where the Gregorian one does, so stepping by a
+      // Gregorian month would skip or repeat days. Move a whole Jalali month instead.
+      const current = this._monthGrid ?? this._buildMonthGrid(this._focusDate);
+      let { jy, jm } = current;
+      if (method === "today") {
+        const t = jalaliToday();
+        jy = t.jy;
+        jm = t.jm;
+      } else {
+        jm += method === "next" ? 1 : -1;
+        if (jm > 12) { jm = 1; jy += 1; }
+        if (jm < 1) { jm = 12; jy -= 1; }
+      }
+      this._focusDate = this._monthStartDate({ jy, jm });
+      this._monthGrid = this._buildMonthGrid(this._focusDate);
+      this._syncSurface();
+      // The rows the grid shows have moved, and so has the cell every row would be drawn in, so the
+      // host has to draw them again from scratch rather than diff them against what is up already.
+      this._host.onRebuild?.();
+      this.updateUIAfterNavigation();
+      return;
+    }
     this._calendar[method]();
+    this._focusDate = this._calendar.getDate().toDate();
     this.updateUIAfterNavigation();
   }
 
@@ -196,12 +301,12 @@ export class CalendarWrapper extends Disposable {
    * per event. The caller has already narrowed the list to what fits on the grid.
    */
   public createEvents(events: EventObject[]) {
-    this._calendar.createEvents(events);
+    this._calendar.createEvents(events.map(event => this._toTui(event)));
     this._repaintSelected();
   }
 
   public updateEvent(rowId: number, event: EventObject) {
-    this._calendar.updateEvent(String(rowId), CALENDAR_NAME, event);
+    this._calendar.updateEvent(String(rowId), CALENDAR_NAME, this._toTui(event));
     this._repaintSelected();
   }
 
@@ -213,9 +318,12 @@ export class CalendarWrapper extends Disposable {
     this._calendar.clear();
   }
 
-  // One drawn event, or null when that row is not on the grid right now.
+  // One drawn event, or null when that row is not on the grid right now. The dates come back in the
+  // document's own terms, not as the cells TUI drew them in, so callers can compare them with what
+  // they asked to draw.
   public getEvent(rowId: number) {
-    return this._calendar.getEvent(String(rowId), CALENDAR_NAME);
+    const event = this._calendar.getEvent(String(rowId), CALENDAR_NAME);
+    return event ? this._fromTui(event) : event;
   }
 
   /**
@@ -253,6 +361,10 @@ export class CalendarWrapper extends Disposable {
   public updateTitle() {
     const cal = this._calendar;
     const view = cal.getViewName();
+    if (this._jalali) {
+      this._titleDom.textContent = this._jalaliTitle(view);
+      return;
+    }
     const current = cal.getDate().toDate();
     let title: string;
     if (view === "day") {
@@ -274,6 +386,157 @@ export class CalendarWrapper extends Disposable {
       title = current.toLocaleDateString(getTitleLocale(), { month: "long", year: "numeric" });
     }
     this._titleDom.textContent = title;
+  }
+
+  // -------------------------------------------------------------------------
+  // Jalali dates and the right-to-left grid, inside the class
+  // -------------------------------------------------------------------------
+
+  /** True when the grid is showing a Jalali month on TUI's month surface. */
+  private _isJalaliMonth(): boolean {
+    return this._jalali && this._calendar.getViewName() === "month";
+  }
+
+  /** Local midnight on the 1st of the Jalali month the grid is showing (or of `month`). */
+  private _monthStartDate(month?: { jy: number, jm: number }): Date {
+    const j = month ?? this._monthGrid ?? this._buildMonthGrid(this._focusDate);
+    const g = jalaliToGregorian(j.jy, j.jm, 1);
+    return new Date(g.gy, g.gm - 1, g.gd);
+  }
+
+  /** The surface for the Jalali month that `date` belongs to. */
+  private _buildMonthGrid(date: Date): JalaliMonthGrid {
+    const j = gregorianToJalali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+    return new JalaliMonthGrid(j.jy, j.jm, this._surfaceStart(), this._weekStartIndex, this._rtl);
+  }
+
+  // Where the surface's 42 cells begin: the start of the week holding the surface month's 1st.
+  private _surfaceStart(): Date {
+    const month = this._surfaceMonth ?? findSixWeekMonth(this._weekStartIndex);
+    const lead = (month.getDay() - this._weekStartIndex + 7) % 7;
+    return addDays(startOfDay(month), -lead);
+  }
+
+  // Points TUI at the surface month, and reapplies the templates: they are what relabels its cells
+  // as the Jalali month being shown, and they read this wrapper's current grid.
+  private _syncSurface() {
+    if (!this._isJalaliMonth()) { return; }
+    const surface = this._surfaceMonth;
+    if (!surface) { return; }
+    const current = startOfDay(this._calendar.getDate().toDate());
+    if (daysBetween(current, surface) !== 0) { this._calendar.setDate(surface); }
+  }
+
+  /**
+   * A date in the terms TUI draws in.
+   *
+   * Month: the surface cell that holds that day of the Jalali month. Week: the cell of the same
+   * seven-day window, mirrored when the interface reads right to left. Day: unchanged, since a
+   * single column has nothing to mirror against.
+   */
+  private _tuiDate(date: Date): Date {
+    const grid = this._monthGrid;
+    if (this._isJalaliMonth() && grid) {
+      const j = gregorianToJalali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+      if (!grid.contains(j)) {
+        // An event that starts before the month or ends after it is still drawn (the host hands
+        // over everything that overlaps it), so pin its ends to the first and last day rather than
+        // to a date the surface does not have.
+        const before = startOfDay(date).getTime() < this._monthStartDate().getTime();
+        return grid.tuiDateOf(before ? 1 : grid.length, date) ?? date;
+      }
+      return grid.tuiDateOf(j.jd, date) ?? date;
+    }
+    if (this._rtl && this._calendar.getViewName() === "week") {
+      const offset = (date.getDay() - this._weekStartIndex + 7) % 7;
+      return addDays(date, (6 - offset) - offset);
+    }
+    return date;
+  }
+
+  /**
+   * A dragged range in real dates, earliest first. Mirroring turns a range the user dragged
+   * right-to-left into cells in the opposite order, so the two ends are put back in order here.
+   */
+  private _realSpan(start: Date, end: Date): [Date, Date] {
+    const a = this._realDate(toDate(start) ?? new Date());
+    const b = this._realDate(toDate(end) ?? new Date());
+    return a.getTime() <= b.getTime() ? [a, b] : [b, a];
+  }
+
+  /** The inverse of _tuiDate: the real date a cell of the grid stands for. */
+  private _realDate(date: Date): Date {
+    const grid = this._monthGrid;
+    if (this._isJalaliMonth() && grid) {
+      const day = grid.dayOf(date);
+      if (!day) { return date; }
+      const g = jalaliToGregorian(grid.jy, grid.jm, day);
+      return withTimeOf(new Date(g.gy, g.gm - 1, g.gd), date);
+    }
+    if (this._rtl && this._calendar.getViewName() === "week") {
+      const offset = (date.getDay() - this._weekStartIndex + 7) % 7;
+      return addDays(date, (6 - offset) - offset);
+    }
+    return date;
+  }
+
+  /**
+   * An event as TUI should draw it.
+   *
+   * When the cells are mirrored, a span that runs Monday to Wednesday occupies the cells of
+   * Wednesday to Monday, so the two ends swap: the earlier *cell* keeps the earlier of the two
+   * days and start stays before end, which is what TUI needs to draw one bar over both.
+   */
+  private _toTui(event: EventObject): EventObject {
+    const start = toDate(event.start);
+    if (!start) { return event; }
+    const end = toDate(event.end) ?? start;
+    const a = this._tuiDate(start);
+    const b = this._tuiDate(end);
+    const [from, to] = a.getTime() <= b.getTime() ? [a, b] : [b, a];
+    return { ...event, start: this.tzDate(from), end: this.tzDate(to) } as EventObject;
+  }
+
+  /** An event as the document sees it, undoing _toTui on both ends. */
+  private _fromTui(event: EventObject): EventObject {
+    const start = toDate(event.start);
+    if (!start) { return event; }
+    const end = toDate(event.end);
+    return {
+      ...event,
+      start: this.tzDate(this._realDate(start)),
+      end: end ? this.tzDate(this._realDate(end)) : event.end,
+    } as EventObject;
+  }
+
+  // The toolbar title, written in the Jalali calendar: the month and year in Month, the range of
+  // days in Week, the whole date in Day.
+  private _jalaliTitle(view: string): string {
+    const fa = (n: number) => toPersianDigits(String(n));
+    const monthName = (j: { jm: number }) => JALALI_MONTHS_FA[j.jm - 1];
+    if (view === "month" && this._monthGrid) {
+      return `${monthName(this._monthGrid)} ${fa(this._monthGrid.jy)}`;
+    }
+    if (view === "week") {
+      // Both ends come from TUI's own week, which holds the right seven days whether or not the
+      // columns are mirrored; only their order on screen differs.
+      const start = startOfDay(this._calendar.getDateRangeStart().toDate());
+      const end = addDays(start, 6);
+      const js = gregorianToJalali(start.getFullYear(), start.getMonth() + 1, start.getDate());
+      const je = gregorianToJalali(end.getFullYear(), end.getMonth() + 1, end.getDate());
+      if (js.jy === je.jy && js.jm === je.jm) {
+        return `${fa(js.jd)} – ${fa(je.jd)} ${monthName(je)} ${fa(je.jy)}`;
+      }
+      if (js.jy === je.jy) {
+        return `${fa(js.jd)} ${monthName(js)} – ${fa(je.jd)} ${monthName(je)} ${fa(je.jy)}`;
+      }
+      return `${fa(js.jd)} ${monthName(js)} ${fa(js.jy)} – ` +
+        `${fa(je.jd)} ${monthName(je)} ${fa(je.jy)}`;
+    }
+    const day = startOfDay(this._calendar.getDate().toDate());
+    const j = gregorianToJalali(day.getFullYear(), day.getMonth() + 1, day.getDate());
+    return `${JALALI_WEEKDAYS_FA[jalaliWeekdayIndex(j.jy, j.jm, j.jd)]} ` +
+      `${fa(j.jd)} ${monthName(j)} ${fa(j.jy)}`;
   }
 
   // Paints (or unpaints) an event with the primary color. The accent is normally the left border,
@@ -331,17 +594,27 @@ export class CalendarWrapper extends Disposable {
     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
     // and all-day flag, which is all we need to seed the new row.
     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
+      // The dragged cells are TUI's, which in a Jalali month are cells of the surface and in a
+      // right-to-left week are mirrored; turn them back into the days the user actually pointed at
+      // before writing anything to the document.
+      const [realStart, realEnd] = this._realSpan(start, end);
       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
       // so wrap them the same way _getAdjustedDate does.
-      const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);
+      const rowId = await this._host.onCreate(this.tzDate(realStart), this.tzDate(realEnd), isAllday);
       // We waited for AddRecord, so the section may be disposed (and `cal` destroyed) by now.
       // Stop here before we touch the calendar, so we don't call into a store that is already gone.
       if (this.isDisposed()) { return; }
       cal.clearGridSelections();
       if (rowId) { this._host.onOpen(rowId); }
     });
-    cal.on("beforeUpdateEvent", ({ event, changes }) =>
-      this._host.onUpdate(Number(event.id), changes));
+    cal.on("beforeUpdateEvent", ({ event, changes }) => {
+      // A drag or a resize reports the new dates in TUI's cells: convert them back, or the row
+      // would be written with the day of the cell instead of the day the user dropped it on.
+      const real: Partial<EventObject> = { ...changes };
+      if (changes.start !== undefined) { real.start = this.tzDate(this._realDate(toDate(changes.start)!)); }
+      if (changes.end !== undefined) { real.end = this.tzDate(this._realDate(toDate(changes.end)!)); }
+      this._host.onUpdate(Number(event.id), real);
+    });
     cal.on("beforeDeleteEvent", event => this._host.onDelete(Number(event.id)));
 
     // Clear leftover grid selections, mirroring the upstream workaround for nhn/tui.calendar#1300.
@@ -424,10 +697,68 @@ export class CalendarWrapper extends Disposable {
   // they agree. The drag-selection label can't be templated, so it's hidden via CSS and redrawn as
   // an overlay in _syncSelectionOverlay to match.
   private _timeTemplates(): NonNullable<Options["template"]> {
-    return {
+    const base: NonNullable<Options["template"]> = {
       timegridDisplayPrimaryTime: ({ time }) => formatHourMinute(time, this._timeFormat),
       timegridNowIndicatorLabel: ({ time }) => formatHourMinute(time, this._timeFormat),
     };
+    if (!this._jalali) { return base; }
+    // Templates are the only way TUI lets us decide what a cell says, and they run while it draws,
+    // so they close over this wrapper and read the grid it is currently showing.
+    return {
+      ...base,
+      // Month: the day number of the Jalali month the cell stands for. A cell outside that month
+      // says nothing at all, which is how a Jalali month gets a clean edge on a Gregorian surface.
+      monthGridHeader: (model) => {
+        const cell = startOfDay(new Date(`${model.date}T00:00:00`));
+        const day = this._monthGrid?.dayOf(cell) ?? 0;
+        if (!day) { return ""; }
+        const classes = ["toastui-calendar-weekday-grid-date"];
+        // TUI marks the cell holding *its* date as today, which after relabelling is some other
+        // day; ask the grid which cell today really fell in.
+        if (this._monthGrid?.holdsToday(cell)) {
+          classes.push("toastui-calendar-weekday-grid-date-decorator");
+        }
+        return `<span class="${classes.join(" ")}">${toPersianDigits(String(day))}</span>`;
+      },
+      // The heading of a Month "12 more" list prints a date too; it is the day of the surface month
+      // the list belongs to, so map it the same way as a cell.
+      monthMoreTitleDate: (moreTitle) => {
+        const cell = new Date(this._calendar.getDate().toDate());
+        cell.setDate(moreTitle.date);
+        return toPersianDigits(String(this._monthDayOfCell(startOfDay(cell))));
+      },
+      // Month weekday names: one per column, in TUI's own order (`day` is 0 for Sunday). In a
+      // right-to-left month the row is read from the right, so a column shows the name of the day
+      // that sits at the mirrored position.
+      monthDayName: (model) => {
+        const column = (model.day - this._weekStartIndex + 7) % 7;
+        const shown = this._rtl ? 6 - column : column;
+        const weekday = (this._weekStartIndex + shown) % 7;
+        return JALALI_WEEKDAYS_FA[(weekday + 1) % 7];
+      },
+      // Week and Day: the date TUI would print is the cell's; print the day it stands for, in
+      // Jalali, keeping the weekday name so the column still reads as a day of the week.
+      weekDayName: (dayName) => {
+        const real = this._realDate(new Date(dayName.dateInstance.getTime()));
+        const j = gregorianToJalali(real.getFullYear(), real.getMonth() + 1, real.getDate());
+        const name = JALALI_WEEKDAYS_FA[jalaliWeekdayIndex(j.jy, j.jm, j.jd)];
+        const today = jalaliToday();
+        const isToday = today.jy === j.jy && today.jm === j.jm && today.jd === j.jd;
+        // The theme leaves TUI's own today styling inert (see _calendarTheme), so the emphasis is
+        // put on the header of the day it really is, in whichever column that turned out to be.
+        const style = isToday ? ' style="font-weight:700"' : "";
+        return `<span class="toastui-calendar-day-name__date"${style}>` +
+          `${toPersianDigits(String(j.jd))}</span>` +
+          `\u00a0\u00a0<span class="toastui-calendar-day-name__name"${style}>${name}</span>`;
+      },
+    };
+  }
+
+  // The day number printed in a month cell: the Jalali day it stands for, or the Gregorian day it
+  // holds when the grid is not a Jalali month (used by the "+N more" heading).
+  private _monthDayOfCell(cell: Date): number {
+    const day = this._monthGrid?.dayOf(cell) ?? 0;
+    return day || cell.getDate();
   }
 
   // True when this event occupies a single day in month view. Such events render as a dot (timed) or
@@ -451,8 +782,11 @@ export class CalendarWrapper extends Disposable {
     // day. Reading the date off the DOM would mean parsing its text, which varies by locale.
     const start = this._calendar.getDateRangeStart().toDate();
     headers.forEach((header, index) => {
-      const day = new Date(start);
-      day.setDate(day.getDate() + index);
+      const cell = new Date(start);
+      cell.setDate(cell.getDate() + index);
+      // The nth header is the nth *cell*; in a mirrored week that cell stands for the day at the
+      // other end of the window, and the counts are keyed by the real day.
+      const day = this._realDate(cell);
       const hidden = this._hiddenPerDay.get(`${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`);
       const existing = header.querySelector(`.${cssHiddenCount.className}`);
       const text = hidden ? t("+{{count}} more", { count: hidden }) : "";
@@ -637,6 +971,166 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
   const single = /^(\d{1,2}):(\d{2})$/.exec(text);
   if (single) { return at(single[1], single[2]); }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Jalali dates, and a grid that reads right to left
+// ---------------------------------------------------------------------------
+//
+// Toast UI Calendar knows about one calendar (Gregorian) and one direction (left to right). It also
+// places everything by hand: every month cell, day header and event block is absolutely positioned
+// from a `left` it computes, and every mouse position is turned back into a date by measuring x
+// against those same offsets. So neither a stylesheet nor a transform can mirror it: the drawing
+// would move but the dates under the pointer would not.
+//
+// What it *does* let us replace is what each date means. Both the month grid and the week grid are
+// surfaces of seven columns whose dates we can relabel (`monthGridHeader`, `weekDayName`) and, for
+// the month grid, whose dates we can choose (see JalaliMonthGrid). So:
+//
+//  - in Month the cells are made to hold a Jalali month, one Jalali day per cell;
+//  - in Week and Day the dates stay real, but read right to left: date d is drawn where TUI would
+//    draw its mirror inside the same seven-day window, which is exactly the cell a Persian reader
+//    expects (شنبه on the right), while pointer positions still resolve to the day under the mouse
+//    because we invert the same mirror on the way back.
+//
+// Every date crossing into TUI goes through _toTui and every date coming back through _fromTui, so
+// the mirror is never applied twice or forgotten.
+
+const MS_PER_DAY = 86400000;
+
+/** Local midnight of the given date. */
+function startOfDay(date: Date): Date {
+  const d = new Date(date.getTime());
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function addDays(date: Date, days: number): Date {
+  const d = new Date(date.getTime());
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+/** Whole days from `a` to `b`, both read as local calendar days (DST-safe). */
+function daysBetween(a: Date, b: Date): number {
+  const ua = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const ub = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((ub - ua) / MS_PER_DAY);
+}
+
+/** Copies the local wall-clock time of `time` onto the calendar day of `day`. */
+function withTimeOf(day: Date, time: Date): Date {
+  const d = new Date(day.getTime());
+  d.setHours(time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds());
+  return d;
+}
+
+function isRtlDocument(): boolean {
+  return document.documentElement.getAttribute("dir") === "rtl";
+}
+
+/**
+ * Reads any of the date shapes TUI accepts (a Date, a TZDate, or an ISO string) as a Date. TZDate
+ * is a Date, so the first branch covers both of TUI's own kinds; the string form appears in events
+ * that come back from TUI's state.
+ */
+function toDate(value: unknown): Date | null {
+  if (value instanceof Date) { return value; }
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
+}
+
+/**
+ * The month grid TUI draws, used as a blank 6x7 surface for a Jalali month.
+ *
+ * A Jalali month runs from 29 to 31 days and starts on any weekday, so it does not line up with the
+ * Gregorian month TUI would render on its own. Instead we point TUI at a Gregorian month whose grid
+ * is exactly six rows (42 cells, see findSixWeekMonth), and treat those cells as ours: cell `i` of
+ * the month stands for day `i - lead + 1` of the Jalali month, where `lead` is the weekday of its
+ * first day. Cells outside the month are left empty.
+ *
+ * The correspondence is the identity in a left-to-right interface and the mirror of each row in a
+ * right-to-left one, which is what puts شنبه on the right while keeping the weekdays in reading
+ * order. It is a one-to-one map, so a date from the grid converts back to the same day, and an
+ * event lands in the cell its day occupies.
+ */
+class JalaliMonthGrid {
+  /** Number of days in the Jalali month on the surface. */
+  public readonly length: number;
+  /** Weekday (0 = the first day of the week) the Jalali month starts on. */
+  public readonly lead: number;
+
+  constructor(
+    public readonly jy: number,
+    public readonly jm: number,
+    // First cell of the surface, i.e. the start of the week holding the surface month's 1st.
+    private _start: Date,
+    weekStart: number,
+    private _rtl: boolean,
+  ) {
+    this.length = jalaliMonthLength(jy, jm);
+    const first = jalaliToGregorian(jy, jm, 1);
+    // Saturday-based (or whatever the locale starts on) index of the 1st of the Jalali month.
+    const weekday = new Date(first.gy, first.gm - 1, first.gd).getDay();
+    this.lead = (weekday - weekStart + 7) % 7;
+  }
+
+  /** True when the given Jalali date belongs to this month. */
+  public contains(j: JalaliDate): boolean {
+    return j.jy === this.jy && j.jm === this.jm;
+  }
+
+  /** The TUI date that stands for a day of this Jalali month, keeping `time`'s wall clock. */
+  public tuiDateOf(day: number, time: Date): Date | null {
+    const logical = this.lead + day - 1;
+    if (logical < 0 || logical > 41) { return null; }
+    return withTimeOf(addDays(this._start, this._visual(logical)), time);
+  }
+
+  /** The day of this Jalali month a TUI date stands for, or 0 when the cell is outside it. */
+  public dayOf(tuiDate: Date): number {
+    const index = daysBetween(this._start, tuiDate);
+    if (index < 0 || index > 41) { return 0; }
+    const day = this._visual(index) - this.lead + 1;
+    return day >= 1 && day <= this.length ? day : 0;
+  }
+
+  /** True for the TUI cell that currently holds today, when today is in the month. */
+  public holdsToday(tuiDate: Date): boolean {
+    const today = new Date();
+    const day = this.dayOf(tuiDate);
+    if (!day) { return false; }
+    const j = gregorianToJalali(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    return this.contains(j) && j.jd === day;
+  }
+
+  // A row is seven cells and reads in the interface direction, so in a right-to-left interface the
+  // nth cell of a row is the (6-n)th day.
+  private _visual(logical: number): number {
+    if (!this._rtl) { return logical; }
+    const row = Math.floor(logical / 7) * 7;
+    return row + (6 - (logical - row));
+  }
+}
+
+/**
+ * A Gregorian month whose month view has six week rows (42 cells), which is the size every Jalali
+ * month fits in. Chosen once and reused: the surface never changes, only what its cells mean.
+ */
+function findSixWeekMonth(weekStart: number): Date {
+  for (let year = 2026; year < 2050; year++) {
+    for (let month = 0; month < 12; month++) {
+      const first = new Date(year, month, 1);
+      const days = new Date(year, month + 1, 0).getDate();
+      const lead = (first.getDay() - weekStart + 7) % 7;
+      if (Math.ceil((lead + days) / 7) === 6) { return first; }
+    }
+  }
+  // Unreachable with any real Gregorian calendar (six-row months come around every few years).
+  return new Date(2026, 7, 1);
 }
 
 // TUI's startDayOfWeek index: 0=Sun..6=Sat.

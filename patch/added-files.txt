@@ -1,5 +1,8 @@
+app/client/ui/JalaliCalendar.ts
 app/client/ui/JalaliDatePicker.ts
 app/client/ui/Rtl.css
 app/common/LanguageDirection.ts
 app/common/jalali.ts
+static/fonts/Vazirmatn-OFL.txt
+static/fonts/Vazirmatn-Variable.woff2
 test/common/jalali.ts
