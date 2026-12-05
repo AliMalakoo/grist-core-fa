@@ -3,10 +3,8 @@ import { handleSubmit, TypedFormData } from "app/client/lib/formUtils";
 import { makeT } from "app/client/lib/localization";
 import { sanitizeHttpUrl } from "app/client/lib/sanitizeUrl";
 import { FormModel, FormModelImpl } from "app/client/models/FormModel";
-import { buildFormFooter } from "app/client/ui/FormContainer";
 import { FormErrorPage } from "app/client/ui/FormErrorPage";
 import { FormSuccessPage } from "app/client/ui/FormSuccessPage";
-import { withInfoTooltip } from "app/client/ui/tooltips";
 import { colors } from "app/client/ui2018/cssVars";
 import { ApiError } from "app/common/ApiError";
 import { getPageTitleSuffix } from "app/common/gristUrls";
@@ -83,12 +81,6 @@ export class FormPage extends Disposable {
         cssFormBorder(
           testId("framing"),
           cssFormBorder.cls(`-${formFraming}`),
-          formFraming !== "border" ? null :
-            cssFormBorderHelp(withInfoTooltip(
-              "Grist Form",
-              "formFraming",
-              { iconDomArgs: [cssFormBorderHelpButton.cls("")] },
-            )),
           cssForm(
             cssFormBody(
               cssFormContent(
@@ -103,9 +95,6 @@ export class FormPage extends Disposable {
               ),
             ),
           ),
-        ),
-        cssFormFooter(
-          buildFormFooter(),
         ),
         testId("page"),
       );
@@ -158,6 +147,10 @@ const bodyStyles = styled("body", `
 
 const cssPageContainer = styled("div", `
   padding: 20px;
+  font-family: "Vazirmatn", Tahoma, sans-serif;
+  & input, & textarea, & select, & button {
+    font-family: inherit;
+  }
 `);
 
 const cssFormBorder = styled("div", `
@@ -173,27 +166,6 @@ const cssFormBorder = styled("div", `
   }
   &-minimal {
     max-width: 600px;
-  }
-`);
-
-const cssFormBorderHelp = styled("div", `
-  color: white;
-  position: absolute;
-  top: -18px;
-  right: 18px;
-  font-size: 12px;
-`);
-
-const cssFormBorderHelpButton = styled("div", `
-  border-color: white;
-  color: white;
-  height: 1rem;
-  width: 1rem;
-  font-size: 0.9rem;
-  &:hover {
-    background-color: rgba(0, 0, 0, 0.1);
-    border-color: white;
-    color: white;
   }
 `);
 
@@ -255,9 +227,4 @@ const cssFormContent = styled("form", `
     border-top: 1px solid ${colors.darkGrey};
     margin: 4px 0px;
   }
-`);
-
-const cssFormFooter = styled("footer", `
-  padding: 8px 16px;
-  width: 100%;
 `);

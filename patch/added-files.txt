@@ -491,3 +491,5 @@ plugins/grist-widgets/gantt/v0/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff
 plugins/grist-widgets/gantt/v0/assets/index-BMNbg7RC.js
 plugins/grist-widgets/gantt/v0/assets/index-Pk1DjNfV.css
 app/client/lib/popupClamp.ts
+test/client/ui/JalaliDateEditor.ts
+test/client/ui/FormPresentation.ts

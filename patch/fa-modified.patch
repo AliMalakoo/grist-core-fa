@@ -759,7 +759,7 @@ index 5065470cf..a9aeb019e 100644
              dom.cls("disabled", use => use(this.cursor.rowIndex)! >= this.viewData.all().length - 1),
            ),
 diff --git a/app/client/components/FormRenderer.ts b/app/client/components/FormRenderer.ts
-index bf845eccd..f455c6cef 100644
+index bf845eccd..c7b753b45 100644
 --- a/app/client/components/FormRenderer.ts
 +++ b/app/client/components/FormRenderer.ts
 @@ -3,12 +3,15 @@ import { bindMarkdown } from "app/client/components/Forms/styles";
@@ -827,7 +827,7 @@ index bf845eccd..f455c6cef 100644
 +      hasTime ? css.textInput({ "type": "time", "aria-label": "ساعت" },
 +        dom.prop("value", this._jalaliTime),
 +        dom.on("input", (_ev, elem) => this._jalaliTime.set(elem.value))) : null,
-+      dom("input", { type: "hidden", name: this.name() },
++      dom("input", { "type": "hidden", "name": this.name(), "data-grist-type": hasTime ? "DateTime" : "Date" },
 +        dom.prop("value", (use) => {
 +          const j = parseJalaliDateString(use(this._jalaliDate));
 +          if (!j) { return ""; }
@@ -988,6 +988,19 @@ index 36a14e2ff..a44ceecd9 100644
                ...defaultMenuOptions,
                placement: "top-end",
              });
+diff --git a/app/client/components/Forms/styles.ts b/app/client/components/Forms/styles.ts
+index be7253952..404a459ae 100644
+--- a/app/client/components/Forms/styles.ts
++++ b/app/client/components/Forms/styles.ts
+@@ -25,6 +25,8 @@ export const cssFormView = styled("div.flexauto.flexvbox", `
+ `);
+ 
+ export const cssFormContainer = styled("div", `
++  font-family: "Vazirmatn", Tahoma, sans-serif;
++  & input, & textarea, & select, & button { font-family: inherit; }
+   background-color: ${theme.mainPanelBg};
+   color: ${theme.text};
+   width: 600px;
 diff --git a/app/client/components/GridView.ts b/app/client/components/GridView.ts
 index a468e9119..4196d71e9 100644
 --- a/app/client/components/GridView.ts
@@ -1360,6 +1373,28 @@ index f3d82213b..85cb0173b 100644
      this._popper = createPopper(_triggerElem, content, popperOptions);
      this.onDispose(() => this._popper.destroy());
    }
+diff --git a/app/client/lib/formUtils.ts b/app/client/lib/formUtils.ts
+index 23ee43fc5..4c46e3408 100644
+--- a/app/client/lib/formUtils.ts
++++ b/app/client/lib/formUtils.ts
+@@ -128,6 +128,17 @@ export class TypedFormData {
+     if (value === null) { return null; }
+ 
+     const type = this.type(key);
++    if (type === "Date" && typeof value === "string") {
++      // The Jalali input sends an ISO Gregorian calendar date. Send Grist's UTC seconds directly,
++      // avoiding a second locale-dependent parse on the server (which otherwise can save AltText).
++      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
++      if (match) {
++        const date = new Date(`${value}T00:00:00.000Z`);
++        if (Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value) {
++          return date.valueOf() / 1000;
++        }
++      }
++    }
+     return type === "Ref" || type === "RefList" ? Number(value) : value;
+   }
+ 
 diff --git a/app/client/lib/imports.js b/app/client/lib/imports.js
 index c48cdfc61..6ad6093d2 100644
 --- a/app/client/lib/imports.js
@@ -2259,11 +2294,137 @@ index fd71482e8..47b38fba1 100644
    /** Choices for a Choice or Choice List field. */
    choices?: string[];
    /** Text or Any field format. Defaults to `"singleline"`. */
+diff --git a/app/client/ui/FormContainer.ts b/app/client/ui/FormContainer.ts
+index a124327b0..ffa3b807d 100644
+--- a/app/client/ui/FormContainer.ts
++++ b/app/client/ui/FormContainer.ts
+@@ -1,49 +1,18 @@
+-import { makeT } from "app/client/lib/localization";
+ import { colors, mediaSmall } from "app/client/ui2018/cssVars";
+-import { icon } from "app/client/ui2018/icons";
+-import { commonUrls } from "app/common/gristUrls";
+ 
+ import { DomContents, DomElementArg, styled } from "grainjs";
+ 
+-const t = makeT("FormContainer");
+-
+ export function buildFormMessagePage(buildBody: () => DomContents, ...args: DomElementArg[]) {
+   return cssFormMessagePage(
+     cssFormMessage(
+       cssFormMessageBody(
+         buildBody(),
+       ),
+-      cssFormMessageFooter(
+-        buildFormFooter(),
+-      ),
+     ),
+     ...args,
+   );
+ }
+ 
+-export function buildFormFooter() {
+-  return [
+-    cssPoweredByGrist(
+-      cssPoweredByGristLink(
+-        {
+-          "href": commonUrls.forms,
+-          "target": "_blank",
+-          "aria-label": t("Powered by Grist"),
+-        },
+-        t("Powered by"),
+-        cssGristLogo(),
+-      ),
+-    ),
+-    cssBuildForm(
+-      cssBuildFormLink(
+-        { href: commonUrls.forms, target: "_blank" },
+-        t("Build your own form"),
+-        icon("Expand"),
+-      ),
+-    ),
+-  ];
+-}
+-
+ export const cssFormMessageImageContainer = styled("div", `
+   margin-top: 28px;
+   display: flex;
+@@ -90,60 +59,3 @@ const cssFormMessageBody = styled("main", `
+     }
+   }
+ `);
+-
+-const cssFormMessageFooter = styled("footer", `
+-  border-top: 1px solid ${colors.darkGrey};
+-  padding: 8px 16px;
+-  width: 100%;
+-`);
+-
+-const cssPoweredByGrist = styled("div", `
+-  color: ${colors.darkText};
+-  font-size: 13px;
+-  font-style: normal;
+-  font-weight: 600;
+-  line-height: 16px;
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  padding: 0px 10px;
+-`);
+-
+-const cssPoweredByGristLink = styled("a", `
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  gap: 8px;
+-  color: ${colors.darkText};
+-  text-decoration: none;
+-`);
+-
+-const cssGristLogo = styled("div", `
+-  width: 58px;
+-  height: 20.416px;
+-  flex-shrink: 0;
+-  background: url(img/logo-grist.png);
+-  background-position: 0 0;
+-  background-size: contain;
+-  background-color: transparent;
+-  background-repeat: no-repeat;
+-  margin-top: 3px;
+-`);
+-
+-const cssBuildForm = styled("div", `
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  margin-top: 8px;
+-`);
+-
+-const cssBuildFormLink = styled("a", `
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  font-size: 11px;
+-  line-height: 16px;
+-  text-decoration-line: underline;
+-  color: ${colors.darkGreen};
+-  --icon-color: ${colors.darkGreen};
+-`);
 diff --git a/app/client/ui/FormPage.ts b/app/client/ui/FormPage.ts
-index 3b2814d70..eed37d06e 100644
+index 3b2814d70..bf1f67aa1 100644
 --- a/app/client/ui/FormPage.ts
 +++ b/app/client/ui/FormPage.ts
-@@ -71,6 +71,7 @@ export class FormPage extends Disposable {
+@@ -3,10 +3,8 @@ import { handleSubmit, TypedFormData } from "app/client/lib/formUtils";
+ import { makeT } from "app/client/lib/localization";
+ import { sanitizeHttpUrl } from "app/client/lib/sanitizeUrl";
+ import { FormModel, FormModelImpl } from "app/client/models/FormModel";
+-import { buildFormFooter } from "app/client/ui/FormContainer";
+ import { FormErrorPage } from "app/client/ui/FormErrorPage";
+ import { FormSuccessPage } from "app/client/ui/FormSuccessPage";
+-import { withInfoTooltip } from "app/client/ui/tooltips";
+ import { colors } from "app/client/ui2018/cssVars";
+ import { ApiError } from "app/common/ApiError";
+ import { getPageTitleSuffix } from "app/common/gristUrls";
+@@ -71,6 +69,7 @@ export class FormPage extends Disposable {
  
        const formRenderer = FormRenderer.new(rootLayoutNode, {
          fields: form.formFieldsById,
@@ -2271,6 +2432,77 @@ index 3b2814d70..eed37d06e 100644
          rootLayoutNode,
          disabled: this._model.submitting,
          error: this._error,
+@@ -82,12 +81,6 @@ export class FormPage extends Disposable {
+         cssFormBorder(
+           testId("framing"),
+           cssFormBorder.cls(`-${formFraming}`),
+-          formFraming !== "border" ? null :
+-            cssFormBorderHelp(withInfoTooltip(
+-              "Grist Form",
+-              "formFraming",
+-              { iconDomArgs: [cssFormBorderHelpButton.cls("")] },
+-            )),
+           cssForm(
+             cssFormBody(
+               cssFormContent(
+@@ -103,9 +96,6 @@ export class FormPage extends Disposable {
+             ),
+           ),
+         ),
+-        cssFormFooter(
+-          buildFormFooter(),
+-        ),
+         testId("page"),
+       );
+     });
+@@ -157,6 +147,10 @@ const bodyStyles = styled("body", `
+ 
+ const cssPageContainer = styled("div", `
+   padding: 20px;
++  font-family: "Vazirmatn", Tahoma, sans-serif;
++  & input, & textarea, & select, & button {
++    font-family: inherit;
++  }
+ `);
+ 
+ const cssFormBorder = styled("div", `
+@@ -175,27 +169,6 @@ const cssFormBorder = styled("div", `
+   }
+ `);
+ 
+-const cssFormBorderHelp = styled("div", `
+-  color: white;
+-  position: absolute;
+-  top: -18px;
+-  right: 18px;
+-  font-size: 12px;
+-`);
+-
+-const cssFormBorderHelpButton = styled("div", `
+-  border-color: white;
+-  color: white;
+-  height: 1rem;
+-  width: 1rem;
+-  font-size: 0.9rem;
+-  &:hover {
+-    background-color: rgba(0, 0, 0, 0.1);
+-    border-color: white;
+-    color: white;
+-  }
+-`);
+-
+ const cssForm = styled("div", `
+   display: flex;
+   position: relative;
+@@ -255,8 +228,3 @@ const cssFormContent = styled("form", `
+     margin: 4px 0px;
+   }
+ `);
+-
+-const cssFormFooter = styled("footer", `
+-  padding: 8px 16px;
+-  width: 100%;
+-`);
 diff --git a/app/client/ui/GridViewMenus.ts b/app/client/ui/GridViewMenus.ts
 index dc4830168..ad03e4d43 100644
 --- a/app/client/ui/GridViewMenus.ts
@@ -8100,6 +8332,47 @@ index 419ee55d7..55800c6a1 100644
  class Choice(Text):
    """
    Choice is the type for a field holding one of a set of acceptable string (text) values.
+diff --git a/static/form.html b/static/form.html
+index cd5a28cde..fac1cd0eb 100644
+--- a/static/form.html
++++ b/static/form.html
+@@ -9,6 +9,36 @@
+   <link rel="icon" type="image/x-icon" href="icons/favicon.png" />
+   <link rel="stylesheet" href="icons/icons.css">
+   <!-- INSERT CUSTOM -->
++  <style>
++    @font-face {
++      font-family: "Vazirmatn";
++      src: url("fonts/vazirmatn/vazirmatn-arabic-400-normal.woff2") format("woff2");
++      font-weight: 400;
++      font-display: swap;
++      unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
++    }
++    @font-face {
++      font-family: "Vazirmatn";
++      src: url("fonts/vazirmatn/vazirmatn-latin-400-normal.woff2") format("woff2");
++      unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2190-21FF, U+2212;
++      font-weight: 400;
++      font-display: swap;
++    }
++    @font-face {
++      font-family: "Vazirmatn";
++      src: url("fonts/vazirmatn/vazirmatn-arabic-700-normal.woff2") format("woff2");
++      font-weight: 700;
++      font-display: swap;
++      unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
++    }
++    @font-face {
++      font-family: "Vazirmatn";
++      src: url("fonts/vazirmatn/vazirmatn-latin-700-normal.woff2") format("woff2");
++      unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2190-21FF, U+2212;
++      font-weight: 700;
++      font-display: swap;
++    }
++  </style>
+   <title>Grist Form<!-- INSERT TITLE SUFFIX --></title>
+ </head>
+ <body>
 diff --git a/test/common/ValueGuesser.ts b/test/common/ValueGuesser.ts
 index 6eabcd8cc..6169930d6 100644
 --- a/test/common/ValueGuesser.ts

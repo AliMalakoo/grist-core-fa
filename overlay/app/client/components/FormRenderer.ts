@@ -507,7 +507,7 @@ class DateRenderer extends BaseTextRenderer {
       hasTime ? css.textInput({ "type": "time", "aria-label": "ساعت" },
         dom.prop("value", this._jalaliTime),
         dom.on("input", (_ev, elem) => this._jalaliTime.set(elem.value))) : null,
-      dom("input", { type: "hidden", name: this.name() },
+      dom("input", { "type": "hidden", "name": this.name(), "data-grist-type": hasTime ? "DateTime" : "Date" },
         dom.prop("value", (use) => {
           const j = parseJalaliDateString(use(this._jalaliDate));
           if (!j) { return ""; }
