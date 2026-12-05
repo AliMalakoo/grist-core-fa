@@ -142,6 +142,11 @@ export class DateTimeEditor extends DateEditor {
   /**
    * Returns which element has focus: 0 if date, 1 if time, null if neither.
    */
+  protected onInput() {
+    if (this.options.readonly || !this._timeInput) { return super.onInput(); }
+    this._onChange();
+  }
+
   private _focusIndex() {
     return document.activeElement === this._dateInput ? 0 :
       (document.activeElement === this._timeInput ? 1 : null);

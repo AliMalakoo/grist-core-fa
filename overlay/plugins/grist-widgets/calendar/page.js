@@ -197,7 +197,8 @@ class CalendarHandler {
       usageStatistics: false,
       theme: this._calendarTheme(),
       defaultView: 'week',
-      isReadOnly,
+      // Week/day are for viewing existing records only; month retains editing.
+      isReadOnly: true,
       template: {
         time(event) {
           const {title} = event;
@@ -272,13 +273,21 @@ class CalendarHandler {
     });
 
     // Creation happens via the event-edit form.
-    this.calendar.on('beforeCreateEvent', (eventInfo) => upsertEvent(eventInfo));
+    this.calendar.on('beforeCreateEvent', (eventInfo) => {
+      if (!isReadOnly && this.calendar.getViewName() === 'month') { upsertEvent(eventInfo); }
+    });
 
     // Updates happen via the form or when dragging the event or its end-time.
-    this.calendar.on('beforeUpdateEvent', (update) => upsertEvent({id: update.event.id, ...update.changes}));
+    this.calendar.on('beforeUpdateEvent', (update) => {
+      if (!isReadOnly && this.calendar.getViewName() === 'month') {
+        upsertEvent({id: update.event.id, ...update.changes});
+      }
+    });
 
     // Deletion happens via the event-edit form.
-    this.calendar.on('beforeDeleteEvent', (eventInfo) => deleteEvent(eventInfo));
+    this.calendar.on('beforeDeleteEvent', (eventInfo) => {
+      if (!isReadOnly && this.calendar.getViewName() === 'month') { deleteEvent(eventInfo); }
+    });
 
     container.addEventListener('mousedown', () => {
       focusWidget();
@@ -397,6 +406,7 @@ class CalendarHandler {
 
   // change calendar perspective between week, month and day.
   changeView(calendarViewPerspective) {
+    this.calendar.setOptions({isReadOnly: isReadOnly || calendarViewPerspective !== 'month'});
     this.calendar.changeView(calendarViewPerspective);
     updateUIAfterNavigation();
   }

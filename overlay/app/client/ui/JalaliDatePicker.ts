@@ -21,6 +21,7 @@ import {
   JalaliDate,
   jalaliMonthLength,
   jalaliToday,
+  jalaliToUtcSeconds,
   jalaliWeekdayIndex,
   toLatinDigits,
   toPersianDigits,
@@ -37,6 +38,8 @@ export interface JalaliPickerOptions {
   onClose: () => void;
   /** Write numbers with Persian digits; on unless the caller says otherwise. */
   persianDigits?: boolean;
+  /** Optional inclusive filter range, as UTC days in seconds. */
+  range?: { min: number; max: number };
 }
 
 type Panel = "days" | "months" | "years";
@@ -111,7 +114,8 @@ export class JalaliDatePicker extends Disposable {
   }
 
   private _pick(j: JalaliDate) {
-    this._selected.set(j);
+    // The caller may dispose this picker as part of onPick. Do not emit a selection change
+    // first: that can tear down the clicked DOM node while grainjs is dispatching its listener.
     this._options.onPick(j);
   }
 
@@ -177,9 +181,14 @@ export class JalaliDatePicker extends Disposable {
         }
         for (let day = 1; day <= len; day++) {
           const j: JalaliDate = { jy: view.jy, jm: view.jm, jd: day };
+          const daySeconds = jalaliToUtcSeconds(j.jy, j.jm, j.jd);
+          const range = this._options.range;
           cells.push(
             cssDay({ type: "button" },
               dom.text(this._num(String(day))),
+              cssDay.cls("-range", Boolean(range && daySeconds >= range.min && daySeconds <= range.max)),
+              cssDay.cls("-range-start", Boolean(daySeconds === range?.min)),
+              cssDay.cls("-range-end", Boolean(daySeconds === range?.max)),
               cssDay.cls("-today", today.jy === j.jy && today.jm === j.jm && today.jd === j.jd),
               cssDay.cls("-selected", Boolean(selected) &&
               selected!.jy === j.jy && selected!.jm === j.jm && selected!.jd === j.jd),
@@ -251,7 +260,10 @@ export class JalaliDatePicker extends Disposable {
  * Grist's cell editor already sizes itself around the picker.
  */
 export function buildJalaliPicker(options: JalaliPickerOptions): HTMLElement {
-  return new JalaliDatePicker(options).getDom();
+  const picker = new JalaliDatePicker(options);
+  const element = picker.getDom();
+  dom.update(element, dom.autoDispose(picker));
+  return element;
 }
 
 // ---------------------------------------------------------------------------
@@ -361,6 +373,8 @@ const cssDay = styled("button", `
   text-align: center;
   padding: 0;
   &:hover { background: var(--grist-theme-hover-bg, rgba(0, 0, 0, 0.07)); }
+  &-range { background: var(--grist-theme-date-picker-range-bg, #dceafa); }
+  &-range-start, &-range-end { box-shadow: inset 0 0 0 1px var(--grist-theme-date-picker-selected-bg, #286090); }
   &-today { box-shadow: inset 0 0 0 1px var(--grist-theme-date-picker-today-bg, #f1a417); }
   &-selected {
     background: var(--grist-theme-date-picker-selected-bg, #286090);

@@ -93,14 +93,14 @@ export function applyLanguageToDocument(lng: string) {
 
 /** Whether the interface is currently mirrored (Persian, Arabic, Hebrew, ...). */
 export function isRtlInterface(): boolean {
-  return document.documentElement.getAttribute("dir") === "rtl";
+  return typeof document !== "undefined" && document.documentElement.getAttribute("dir") === "rtl";
 }
 
 export function detectCurrentLang() {
   const { userLocale, supportedLngs } = getGristConfig();
   const detected = userLocale ||
     document.cookie.match(/grist_user_locale=([^;]+)/)?.[1] ||
-    window.navigator.language ||
+    (window as any).gristDesktopDefaultLocale || window.navigator.language ||
     "en";
   const supportedList = supportedLngs ?? ["en"];
   // If we have this language in the list (or more general version) mark it as selected.

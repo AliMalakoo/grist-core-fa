@@ -586,3 +586,24 @@ html[dir="rtl"] .toastui-calendar-narrow .toastui-calendar-template__title,
 html[dir="rtl"] .toastui-calendar-template__title {
   text-align: right;
 }
+
+/* The navigation pane is physically on the right in RTL, including its hover overlay. */
+html[dir="rtl"] .test-left-panel[class*="-overlap"] {
+  left: auto;
+  right: 0;
+}
+/* The opener test IDs are attached directly to the icon, not its mask style. */
+html[dir="rtl"] .test-left-opener,
+html[dir="rtl"] .test-right-opener {
+  transform: scaleX(-1);
+}
+html[dir="rtl"] .test-left-opener[class*="_-open"],
+html[dir="rtl"] .test-right-opener[class*="_-open"] {
+  transform: none;
+}
+
+/* Apply the local webfont to all published form content, including headings and labels. */
+.test-form-page,
+.test-form-page * {
+  font-family: "Vazirmatn", "Noto Sans Arabic", Tahoma, sans-serif;
+}

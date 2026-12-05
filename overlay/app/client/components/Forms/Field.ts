@@ -23,6 +23,7 @@ import { cssRadioInput } from "app/client/ui2018/radio";
 import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
 import { isBlankValue } from "app/common/gristTypes";
 import { Constructor, not } from "app/common/gutil";
+import { shouldUseJalali } from "app/common/jalali";
 
 import {
   BindableValue,
@@ -506,7 +507,8 @@ class DateModel extends Question {
     return dom("div",
       css.cssInput(
         dom.prop("name", this.model.colId),
-        { type: "date", style: "margin-right: 5px;" },
+        { type: shouldUseJalali() ? "text" : "date", placeholder: shouldUseJalali() ? "۱۴۰۵/۰۱/۰۱" : "",
+          style: "margin-right: 5px;" },
       ),
     );
   }
@@ -517,7 +519,8 @@ class DateTimeModel extends Question {
     return dom("div",
       css.cssInput(
         dom.prop("name", this.model.colId),
-        { type: "datetime-local", style: "margin-right: 5px;" },
+        { type: shouldUseJalali() ? "text" : "datetime-local", placeholder: shouldUseJalali() ? "۱۴۰۵/۰۱/۰۱ ۱۲:۰۰" : "",
+          style: "margin-right: 5px;" },
       ),
       dom.style("width", "100%"),
     );

@@ -302,18 +302,10 @@
     "authors": [
       {
         "name": "grist-widget-sdk",
-        "url": "https://github.com/ArthurBlanchon/grist-widget-sdk"
+        "url": "https://gristwidgets.com/widgets/"
       }
     ],
-    "isGristLabsMaintained": false,
-    "lastUpdatedAt": "2026-11-28T00:00:00.000Z",
-    "gristWidgetSdk": {
-      "schema": 1,
-      "channel": "v0",
-      "version": "0.4.6",
-      "repository": "https://github.com/ArthurBlanchon/grist-widget-sdk/tree/main/widgets/gantt",
-      "license": "MIT"
-    }
+    "lastUpdatedAt": "2026-11-30T00:00:00.000Z"
   },
   {
     "name": "Grist video player",
@@ -507,6 +499,22 @@
     }
   },
   {
+    "name": "Mail merge",
+    "url": "./mail-merge/v0/",
+    "widgetId": "@grist-widgets/mail-merge/v0",
+    "published": true,
+    "accessLevel": "full",
+    "renderAfterReady": false,
+    "description": "A personal e-mail for each row the section shows, from a subject and a body with the row's columns in them, opened in the person's own mail app, Gmail or Outlook.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
+  },
+  {
     "name": "Map",
     "url": "./map/index.html",
     "widgetId": "@gristlabs/widget-map#map",
@@ -549,6 +557,22 @@
       }
     ],
     "isGristLabsMaintained": true
+  },
+  {
+    "name": "Map",
+    "url": "./map/v0/",
+    "widgetId": "@grist-widgets/map/v0",
+    "published": true,
+    "accessLevel": "read table",
+    "renderAfterReady": false,
+    "description": "Rows as points by their coordinates, coloured by category and clustered; or countries coloured by a value. Clicking a point selects its row.",
+    "authors": [
+      {
+        "name": "grist-widget-sdk",
+        "url": "https://gristwidgets.com/widgets/"
+      }
+    ],
+    "lastUpdatedAt": "2026-11-28T00:00:00.000Z"
   },
   {
     "name": "Markdown",

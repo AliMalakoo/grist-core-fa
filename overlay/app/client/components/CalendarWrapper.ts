@@ -136,7 +136,7 @@ export class CalendarWrapper extends Disposable implements CalendarWidget {
       month: { startDayOfWeek, dayNames },
       usageStatistics: false,   // never phone home to Google Analytics
       defaultView: perspective,
-      isReadOnly: this._host.isReadOnly(),
+      isReadOnly: this._host.isReadOnly() || perspective !== "month",
       theme: this._calendarTheme(),
       useFormPopup: false,      // we never use TUI's create/edit form; see the selectDateTime handler
       useDetailPopup: false,    // we open Grist's Record Card on double-click instead
@@ -198,9 +198,12 @@ export class CalendarWrapper extends Disposable implements CalendarWidget {
 
   public setTheme() { this._calendar.setTheme(this._calendarTheme()); }
 
-  public setReadOnly(isReadOnly: boolean) { this._calendar.setOptions({ isReadOnly }); }
+  public setReadOnly(isReadOnly: boolean) {
+    this._calendar.setOptions({ isReadOnly: isReadOnly || this.getViewName() !== "month" });
+  }
 
   public changeView(view: Perspective) {
+    this._calendar.setOptions({ isReadOnly: this._host.isReadOnly() || view !== "month" });
     this._calendar.changeView(view);
     this.updateUIAfterNavigation();
   }
@@ -369,6 +372,7 @@ export class CalendarWrapper extends Disposable implements CalendarWidget {
     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
     // and all-day flag, which is all we need to seed the new row.
     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
+      if (this._host.isReadOnly() || this.getViewName() !== "month") { cal.clearGridSelections(); return; }
       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
       // so wrap them the same way _getAdjustedDate does.
       const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);
@@ -589,11 +593,29 @@ export function getCalendarColumns(): ColumnsToMap {
       strictType: true,
     },
     {
+      name: "startTime",
+      title: t("Start Time"),
+      optional: true,
+      type: "Time",
+      description: t("When in the day the event starts. For a start date that holds no time."),
+      allowMultiple: false,
+      strictType: true,
+    },
+    {
       name: "endDate",
       title: t("End Date"),
       optional: true,
       type: "Date,DateTime",
       description: t("When the event ends. If empty, the event lasts as long as its start."),
+      allowMultiple: false,
+      strictType: true,
+    },
+    {
+      name: "endTime",
+      title: t("End Time"),
+      optional: true,
+      type: "Time",
+      description: t("When in the day the event ends. For an end date that holds no time."),
       allowMultiple: false,
       strictType: true,
     },

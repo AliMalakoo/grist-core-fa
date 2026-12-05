@@ -19,12 +19,10 @@
  *   - Week view: seven day columns, شنبه..جمعه. An hour gutter runs down the RIGHT side (RTL),
  *     00:00 at the top to 23:00, all times in Persian digits. Timed events are laid out on a real
  *     time grid, side by side when they overlap; all-day events live in a strip above the grid.
- *     Dragging down an empty stretch of a column creates an event whose day comes from the column
- *     and whose span runs from the lower hour to the higher (the drag may go upwards too); the
- *     times snap to 15 minutes.
+ *     Day and week are display-only.
  *   - Day view: the same time grid with a single day.
  *   - There is no drag-to-move or drag-to-resize. Creation happens on double-click (all-day in
- *     month view, 09:00-10:00 otherwise) or by dragging on the week/day grid; editing happens
+ *     month view); editing happens
  *     through the Record Card that a double-click on an event opens, as everywhere else in Grist.
  *
  * Digits and names in the grid and the title are Persian, always: a reader opening this widget
@@ -56,9 +54,9 @@ const moreLabel = (count: number) => `+${toPersianDigits(String(count))} مور�
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHIP_LIMIT = 3;
 const DAYS_IN_GRID = 42;
-// Week/day time grid geometry. One hour row is HOUR_PX tall and the drag snap is SNAP_MIN minutes.
+// Week/day time grid geometry. One hour row is HOUR_PX tall.
 const HOUR_PX = 48;
-const SNAP_MIN = 15;
+
 const MIN_EVENT_PX = 18;
 
 // One day the widget can show: a local-midnight anchor for the date arithmetic, the Jalali date
@@ -143,17 +141,6 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
   private _dragAnchorMs: number | null = null;
   private _dragCurrentMs: number | null = null;
   private _dragCleanup: (() => void) | null = null;
-  // Drag-to-create state for the week/day time grid: the column the drag started in, the minutes
-  // (0..1440) it started and ended at, and the selection element drawn inside the column.
-  private _tgDrag: {
-    dayMs: number;
-    startMin: number;
-    currentMin: number;
-    selection: HTMLElement;
-    label: HTMLElement;
-  } | null = null;
-
-  private _tgCleanup: (() => void) | null = null;
 
   // The events the renderer has drawn, keyed by row id. Everything the widget paints comes from
   // this map; it owns no other copy of the data.
@@ -670,109 +657,17 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
     return out;
   }
 
-  // Snap a pointer position to minutes of day, snapped to SNAP_MIN and clamped to 0..1440.
-  private _minutesFromPointer(clientY: number, rect: DOMRect): number {
-    const raw = ((clientY - rect.top) / HOUR_PX) * 60;
-    const snapped = Math.round(raw / SNAP_MIN) * SNAP_MIN;
-    return Math.min(24 * 60, Math.max(0, snapped));
-  }
-
-  // Draws the in-column selection for the week/day drag: tinted from the earlier bound to the
-  // later one, with the times spelled out so the span can be read while dragging. The day comes
-  // from the column; the bounds come from the hour ruler on the right of it.
-  private _applyTgSelection() {
-    const drag = this._tgDrag;
-    if (!drag) { return; }
-    const from = Math.min(drag.startMin, drag.currentMin);
-    const to = Math.max(drag.startMin, drag.currentMin);
-    drag.selection.style.top = `${(from / 60) * HOUR_PX}px`;
-    drag.selection.style.height = `${Math.max(2, ((to - from) / 60) * HOUR_PX)}px`;
-    drag.label.textContent = `${minutesLabel(from)} تا ${minutesLabel(to)}`;
-  }
-
-  private _startTgDrag(ev: MouseEvent, col: HTMLElement) {
-    const dayMs = dataDateToMs(col.getAttribute("data-date"));
-    if (dayMs === null) { return; }
-    const rect = col.getBoundingClientRect();
-    const startMin = this._minutesFromPointer(ev.clientY, rect);
-
-    // Keep the browser from starting a text selection or stealing focus mid-drag.
-    ev.preventDefault();
-
-    const selection = dom("div.jcal_tg_selecting");
-    const label = dom("div.jcal_tg_selecting_label");
-    selection.appendChild(label);
-    col.appendChild(selection);
-
-    this._tgDrag = { dayMs, startMin, currentMin: startMin, selection, label };
-    this._applyTgSelection();
-
-    const onMove = (moveEv: MouseEvent) => {
-      if (!this._tgDrag) { return; }
-      const currentMin = this._minutesFromPointer(moveEv.clientY, rect);
-      if (currentMin !== this._tgDrag.currentMin) {
-        this._tgDrag.currentMin = currentMin;
-        this._applyTgSelection();
-      }
-    };
-    const onKey = (keyEv: KeyboardEvent) => {
-      if (keyEv.key === "Escape") { keyEv.stopPropagation(); this._cancelTgDrag(); }
-    };
-    const onUp = () => { this._finishTgDrag(); };
-    document.addEventListener("mousemove", onMove, true);
-    document.addEventListener("mouseup", onUp, true);
-    document.addEventListener("keydown", onKey, true);
-    this._tgCleanup = () => {
-      document.removeEventListener("mousemove", onMove, true);
-      document.removeEventListener("mouseup", onUp, true);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }
-
-  private _cancelTgDrag() {
-    this._tgCleanup?.();
-    this._tgCleanup = null;
-    this._tgDrag?.selection.remove();
-    this._tgDrag = null;
-  }
-
-  private _finishTgDrag() {
-    const drag = this._tgDrag;
-    this._cancelTgDrag();
-    if (!drag) { return; }
-    const from = Math.min(drag.startMin, drag.currentMin);
-    const to = Math.max(drag.startMin, drag.currentMin);
-    // A plain click without a stretch of the pointer is not a time range; double-click already
-    // covers "make me 09:00-10:00 on this day".
-    if (to - from < SNAP_MIN) { return; }
-    // from is the lower hour, to the higher; the drag may have run in either direction. The day
-    // comes from the column the drag started in.
-    const start = new Date(drag.dayMs + from * 60 * 1000);
-    const end = new Date(drag.dayMs + to * 60 * 1000);
-    this._host.onCreate(this.tzDate(start), this.tzDate(end), false)
-      .then((rowId) => {
-        if (rowId) {
-          this._host.onSelect(rowId);
-          this._host.onOpen(rowId);
-        }
-      })
-      .catch(err => reportError(err as Error));
-  }
-
   // Drag on empty month cells to create an all-day event spanning them, the way the Gregorian
   // engine's grid selection does: the earlier day becomes the start and the later day the end.
-  // The week/day time grid has its own drag below (_startTgDrag) for timed events. The grids
+  // The grids
   // rebuild on every render, so these are delegated listeners, with the move and release
   // listeners registered on the document for the stretch of the drag.
   private _onMouseDown(ev: MouseEvent) {
     if (this._readOnly || ev.button !== 0) { return; }
     const target = ev.target as HTMLElement;
     if (target.closest("[data-event-id], .jcal_more, button, input, a")) { return; }
-    if (this._view !== "month") {
-      const col = target.closest<HTMLElement>(".jcal_tg_day[data-date]");
-      if (col) { this._startTgDrag(ev, col); }
-      return;
-    }
+    // Day and week are display-only; month creation remains available.
+    if (this._view !== "month") { return; }
     const cell = target.closest<HTMLElement>(".jcal_cell[data-date]");
     const dayMs = cell ? dataDateToMs(cell.getAttribute("data-date")) : null;
     if (dayMs === null) { return; }
@@ -827,7 +722,6 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
     this._dragAnchorMs = null;
     this._dragCurrentMs = null;
     this._root.querySelectorAll(".jcal_cell_selecting").forEach(el => el.classList.remove("jcal_cell_selecting"));
-    this._cancelTgDrag();
   }
 
   private _finishDrag() {
@@ -870,7 +764,7 @@ export class JalaliCalendar extends Disposable implements CalendarWidget {
       }
       return;
     }
-    if (this._readOnly) { return; }
+    if (this._readOnly || this._view !== "month") { return; }
     // Double-click an empty cell/column: create a row seeded with its date.
     const dayEl = target.closest<HTMLElement>("[data-date]");
     if (!dayEl || target.closest(".jcal_colhead")) { return; }
@@ -927,13 +821,6 @@ function eventEndDate(event: EventObject): Date {
   const endMs = eventMs(event.end ?? event.start);
   if (Number.isFinite(endMs)) { return new Date(endMs); }
   return eventStartDate(event);
-}
-
-// "HH:mm" in Persian digits, for the selection label while dragging (1440 → "۲۴:۰۰").
-function minutesLabel(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return toPersianDigits(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
 }
 
 function formatTime(d: Date): string {

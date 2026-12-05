@@ -3,12 +3,15 @@ import { bindMarkdown } from "app/client/components/Forms/styles";
 import { getBrowserGlobals } from "app/client/lib/browserGlobals";
 import { makeT } from "app/client/lib/localization";
 import { FormField, FormOptionsSortOrder, getFormOptionsLimit } from "app/client/ui/FormAPI";
+import { JalaliDatePicker } from "app/client/ui/JalaliDatePicker";
 import { dropdownWithSearch } from "app/client/ui/searchDropdown";
 import { isXSmallScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { confirmModal } from "app/client/ui2018/modals";
 import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
 import { isAffirmative, isNumber } from "app/common/gutil";
+import { gregorianToJalali, jalaliToGregorian, parseJalaliDateString,
+  shouldUseJalali, toPersianDigits } from "app/common/jalali";
 import { CellValue } from "app/plugin/GristData";
 
 import {
@@ -70,6 +73,8 @@ export type FormLayoutNodeType =
 export interface FormRendererContext {
   /** Field metadata, keyed by field id. */
   fields: Record<number, FormField>;
+  /** The document locale is needed even for a published form opened in another language. */
+  docLocale?: string;
   /** The root of the FormLayoutNode tree. */
   rootLayoutNode: FormLayoutNode;
   /** Disables the Submit node if true. */
@@ -466,9 +471,87 @@ class NumericRenderer extends BaseFieldRenderer {
 
 class DateRenderer extends BaseTextRenderer {
   protected inputType = "date";
+  private _jalaliInput: HTMLInputElement | null = null;
+  private _jalaliOpen = Observable.create(this, false);
+  private _jalaliDate = Observable.create(this, "");
+  private _jalaliTime = Observable.create(this, "");
+
+  public override input(): any {
+    if (!shouldUseJalali(this.field.options.jalali, this.context.docLocale)) { return super.input(); }
+    this._loadInitial();
+    const hasTime = this.inputType === "datetime-local";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const input = this._jalaliInput = css.textInput(
+      { type: "text", id: this.id(), required: this.field.options.formRequired,
+        placeholder: "۱۴۰۵/۰۱/۰۱", autocomplete: "off" },
+      dom.prop("value", this._jalaliDate),
+      dom.on("input", (_ev, elem) => {
+        this._jalaliDate.set(elem.value);
+        elem.setCustomValidity(elem.value && !parseJalaliDateString(elem.value) ? "تاریخ شمسی معتبر وارد کنید" : "");
+      }),
+      dom.on("focus", () => this._jalaliOpen.set(true)),
+      dom.on("click", () => this._jalaliOpen.set(true)),
+      preventSubmitOnEnter(),
+      testId("jalali-date-input"),
+    );
+    return dom("div",
+      dom.style("position", "relative"),
+      (wrapper) => {
+        const dismiss = (event: MouseEvent) => {
+          if (!wrapper.contains(event.target as Node)) { this._jalaliOpen.set(false); }
+        };
+        document.addEventListener("mousedown", dismiss);
+        dom.update(wrapper, dom.onDispose(() => document.removeEventListener("mousedown", dismiss)));
+      },
+      input,
+      hasTime ? css.textInput({ "type": "time", "aria-label": "ساعت" },
+        dom.prop("value", this._jalaliTime),
+        dom.on("input", (_ev, elem) => this._jalaliTime.set(elem.value))) : null,
+      dom("input", { type: "hidden", name: this.name() },
+        dom.prop("value", (use) => {
+          const j = parseJalaliDateString(use(this._jalaliDate));
+          if (!j) { return ""; }
+          const g = jalaliToGregorian(j.jy, j.jm, j.jd);
+          const day = `${g.gy}-${pad(g.gm)}-${pad(g.gd)}`;
+          return hasTime ? `${day}T${use(this._jalaliTime) || "00:00"}` : day;
+        })),
+      dom.domComputed(this._jalaliOpen, (open) => {
+        if (!open) { return null; }
+        const picker = new JalaliDatePicker({
+          initial: parseJalaliDateString(this._jalaliDate.get()),
+          onPick: j => setTimeout(() => {
+            if (this.isDisposed()) { return; }
+            this._jalaliDate.set(toPersianDigits(`${j.jy}/${pad(j.jm)}/${pad(j.jd)}`));
+            input.setCustomValidity("");
+            this._jalaliOpen.set(false);
+          }, 0),
+          onClose: () => setTimeout(() => { if (!this.isDisposed()) { this._jalaliOpen.set(false); } }, 0),
+        });
+        const pickerDom = picker.getDom();
+        dom.update(pickerDom, dom.autoDispose(picker));
+        return pickerDom;
+      }),
+    );
+  }
+
+  public override resetInput(): void {
+    if (!shouldUseJalali(this.field.options.jalali, this.context.docLocale)) { return super.resetInput(); }
+    this._loadInitial();
+    this._jalaliInput?.setCustomValidity("");
+    this._jalaliOpen.set(false);
+  }
+
+  private _loadInitial() {
+    const initial = this.getInitialValue() || "";
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}(?::\d{2})?))?/.exec(initial);
+    if (!match) { this._jalaliDate.set(""); this._jalaliTime.set(""); return; }
+    const j = gregorianToJalali(Number(match[1]), Number(match[2]), Number(match[3]));
+    this._jalaliDate.set(toPersianDigits(`${j.jy}/${String(j.jm).padStart(2, "0")}/${String(j.jd).padStart(2, "0")}`));
+    this._jalaliTime.set(match[4] || "");
+  }
 }
 
-class DateTimeRenderer extends BaseTextRenderer {
+class DateTimeRenderer extends DateRenderer {
   protected inputType = "datetime-local";
 }
 

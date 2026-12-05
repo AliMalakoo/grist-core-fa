@@ -22,7 +22,7 @@ index bbf5bbbb3..aed2b0d4a 100644
        // Ignore the shortcut when in a column of an inappropriate type.
        return;
 diff --git a/app/client/components/CalendarSource.ts b/app/client/components/CalendarSource.ts
-index b6fcdd5fb..a573a9397 100644
+index b6fcdd5fb..cdda5118a 100644
 --- a/app/client/components/CalendarSource.ts
 +++ b/app/client/components/CalendarSource.ts
 @@ -1,4 +1,4 @@
@@ -31,7 +31,95 @@ index b6fcdd5fb..a573a9397 100644
  import { RowList, RowListener, RowSource } from "app/client/models/rowset";
  import { theme } from "app/client/ui2018/cssVars";
  import { getReadableColorsCombo } from "app/client/widgets/ChoiceToken";
-@@ -314,7 +314,7 @@ export class CalendarRenderer extends RowListener {
+@@ -38,6 +38,13 @@ export interface CalendarDates {
+   startDate: Date;
+   endDate: Date | null;
+   isAllDay: boolean | undefined;
++  /**
++   * Time of day, in seconds since midnight, from a Time column mapped next to a Date column that
++   * cannot hold one. Null (or absent) when no such column is mapped or the row is empty; ignored
++   * for a DateTime start or end, which already carries its own time of day.
++   */
++  startTime?: number | null;
++  endTime?: number | null;
+ }
+ 
+ /**
+@@ -60,14 +67,34 @@ export class EventRange {
+   public readonly isAllDay: boolean;
+ 
+   constructor(record: CalendarDates, ctx: EventContext, tzDate: MakeTZDate) {
+-    const start = adjust(record.startDate, ctx.startType, ctx.docTz, tzDate);
+-    let end = record.endDate ? adjust(record.endDate, ctx.endType, ctx.docTz, tzDate) : start;
++    let start = adjust(record.startDate, ctx.startType, ctx.docTz, tzDate);
++    let end = record.endDate ? adjust(record.endDate, ctx.endType, ctx.docTz, tzDate) : null;
++
++    // A Time column mapped beside a Date column supplies the time of day the Date column has no
++    // room for, and the two together are one moment. A DateTime column is left alone: it already
++    // says when in the day the event happens, and a second opinion would only contradict it.
++    const startHasTime = !isDateOnlyType(ctx.startType);
++    const endHasTime = !isDateOnlyType(ctx.endType);
++    if (!startHasTime && record.startTime != null) {
++      start = withTimeOfDay(start, record.startTime, tzDate);
++    }
++    if (end && !endHasTime && record.endTime != null) {
++      end = withTimeOfDay(end, record.endTime, tzDate);
++    }
++    // An end time with no end date is an end on the same day, which is what a reader writes when
++    // the event does not cross midnight.
++    if (!end && record.endTime != null && !endHasTime) {
++      end = withTimeOfDay(start, record.endTime, tzDate);
++    }
++    if (!end) { end = start; }
+ 
+     // Normalize invalid ranges so the event is still visible.
+     if (end.valueOf() < start.valueOf()) { end = start; }
+ 
+     let isAllDay = record.isAllDay;
+-    if (isDateOnlyType(ctx.startType) && isDateOnlyType(ctx.endType)) { isAllDay = true; }
++    // Date-only columns hold no time of day, so their events last the whole day -- unless a Time
++    // column is mapped beside them, which is exactly how a reader says when in the day it happens.
++    if (!startHasTime && !endHasTime && !ctx.hasTimeColumns) { isAllDay = true; }
+     // Workaround for midnight zero-length events not showing up.
+     if (!isAllDay && end.valueOf() === start.valueOf() && isZeroTime(end) && isZeroTime(start)) {
+       end = tzDate(end).addHours(1);
+@@ -98,6 +125,8 @@ export interface EventContext {
+   endType: string;
+   docTz: string;
+   choiceOptions: Record<string, any>;
++  /** True when a Time column is mapped for the start or the end, so events can carry a time. */
++  hasTimeColumns?: boolean;
+ }
+ 
+ /**
+@@ -190,6 +219,26 @@ function isZeroTime(date: CalendarDate): boolean {
+   return date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0;
+ }
+ 
++/**
++ * Returns a copy of `date` with its time of day set from `seconds` (seconds since midnight, which
++ * is what a Grist Time column stores). The copy is a TZDate, so a caller that passed a plain Date
++ * gets back something with the timezone helpers TUI needs; nothing passed in is modified.
++ */
++function withTimeOfDay(date: CalendarDate, seconds: number, tzDate: MakeTZDate): CalendarDate {
++  const secs = Math.max(0, Math.min(SECONDS_PER_DAY - 1, Math.floor(seconds)));
++  const withTime = tzDate(date);
++  withTime.setHours(Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), secs % 60, 0);
++  return withTime;
++}
++
++/**
++ * The time of day of a calendar date, in seconds since midnight -- the value a Grist Time column
++ * holds. Used when writing a dragged or resized event back into a Date column plus a Time column.
++ */
++export function secondsSinceMidnight(date: CalendarDate): number {
++  return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
++}
++
+ function buildTextDecoration(style: Record<string, any>): string {
+   const parts: string[] = [];
+   if (style.fontUnderline) { parts.push("underline"); }
+@@ -314,7 +363,7 @@ export class CalendarRenderer extends RowListener {
    private _drawnEventIds = new Set<number>();
  
    constructor(
@@ -41,11 +129,15 @@ index b6fcdd5fb..a573a9397 100644
      private _visible: RowSource,
      private _readRecord: ReadRecord,
 diff --git a/app/client/components/CalendarView.ts b/app/client/components/CalendarView.ts
-index e56292787..f889448f8 100644
+index e56292787..c4d3ee326 100644
 --- a/app/client/components/CalendarView.ts
 +++ b/app/client/components/CalendarView.ts
-@@ -4,11 +4,13 @@ import {
-   ReadRecord,
+@@ -1,14 +1,16 @@
+ import BaseView from "app/client/components/BaseView";
+ import {
+   CalendarDates, CalendarRenderer, CalendarSource, EventContext, makeGristDateTime, ReadDates,
+-  ReadRecord,
++  ReadRecord, secondsSinceMidnight,
  } from "app/client/components/CalendarSource";
  import {
 -  CalendarHost, CalendarWrapper, cssCalendarContainer, getCalendarColumns, Perspective, PERSPECTIVES,
@@ -115,7 +207,62 @@ index e56292787..f889448f8 100644
      this._calendar = this.autoDispose(calendar);
  
      // disableEditing is a ko.computed that depends on linking state (BaseView.ts), so it can flip
-@@ -381,11 +389,14 @@ export class CalendarView extends BaseView implements CalendarHost {
+@@ -243,6 +251,7 @@ export class CalendarView extends BaseView implements CalendarHost {
+       endType: end?.displayType || startType,
+       docTz: this._docTimeZone(),
+       choiceOptions: this._field("type")?.widgetOptions?.choiceOptions || {},
++      hasTimeColumns: Boolean(this._field("startTime") || this._field("endTime")),
+     };
+   }
+ 
+@@ -276,12 +285,14 @@ export class CalendarView extends BaseView implements CalendarHost {
+     // When both mapped date columns are date-only (no time-of-day), every event is all-day, so drop
+     // the empty hour grid in Day/Week and show just the event list. Same condition EventRange uses
+     // to force isAllDay on each event, so the two stay in step.
+-    cal.setAllDayOnly(isDateOnlyType(ctx.startType) && isDateOnlyType(ctx.endType));
++    cal.setAllDayOnly(isDateOnlyType(ctx.startType) && isDateOnlyType(ctx.endType) && !ctx.hasTimeColumns);
+ 
+     const end = this._field("endDate");
+     const allDay = this._field("isAllDay");
+     const type = this._field("type");
+     const title = this._field("title");
++    const startTime = this._field("startTime");
++    const endTime = this._field("endTime");
+     const readDates: ReadDates = (rowId) => {
+       const startDate = numToDate(start.get(rowId));
+       if (!startDate) { return null; }
+@@ -289,6 +300,8 @@ export class CalendarView extends BaseView implements CalendarHost {
+         startDate,
+         endDate: end ? numToDate(end.get(rowId)) : null,
+         isAllDay: allDay ? Boolean(allDay.get(rowId)) : undefined,
++        startTime: numToSeconds(startTime?.get(rowId)),
++        endTime: numToSeconds(endTime?.get(rowId)),
+       } satisfies CalendarDates;
+     };
+     // A row created by a drag has no title until the user fills in the Record Card, so it gets a
+@@ -321,6 +334,8 @@ export class CalendarView extends BaseView implements CalendarHost {
+     const end = this._field("endDate");
+     const allDay = this._field("isAllDay");
+     const title = this._field("title");
++    const startTime = this._field("startTime");
++    const endTime = this._field("endTime");
+     const docTz = this._docTimeZone();
+     // Dates are written in the real column's type, not the display column's: a Ref start date is
+     // stored as the reference, while the readers in _rebuildSource go through the visible column.
+@@ -329,6 +344,12 @@ export class CalendarView extends BaseView implements CalendarHost {
+     const fields: Record<string, CellValue> = {};
+     if (start && tui.start !== undefined) { fields[start.colId] = toGrist(tui.start, start); }
+     if (end && tui.end !== undefined) { fields[end.colId] = toGrist(tui.end, end); }
++    if (startTime && tui.start !== undefined && (!start || isDateOnlyType(start.type))) {
++      fields[startTime.colId] = secondsSinceMidnight(tui.start as TZDate);
++    }
++    if (endTime && tui.end !== undefined && (!end || isDateOnlyType(end.type))) {
++      fields[endTime.colId] = secondsSinceMidnight(tui.end as TZDate);
++    }
+     if (allDay && tui.isAllday !== undefined) { fields[allDay.colId] = tui.isAllday as CellValue; }
+     if (title && tui.title !== undefined) { fields[title.colId] = tui.title || t("New Event"); }
+     if (Object.keys(fields).length === 0) { return null; }
+@@ -381,11 +402,14 @@ export class CalendarView extends BaseView implements CalendarHost {
    private _buildDom() {
      this._titleDom = cssCalendarTitle(testId("title"));
      this._calendarDom = cssCalendarContainer(testId("widget"));
@@ -132,7 +279,7 @@ index e56292787..f889448f8 100644
          dom.on("click", () => this._calendar?.go("next")), testId("next")),
      );
      // Day/Week/Month is a segmented toggle: the standard Grist button group, with the current view
-@@ -464,7 +475,7 @@ interface Field {
+@@ -464,7 +488,7 @@ interface Field {
   * so every row costs two number comparisons against the index and navigating re-reads nothing.
   * Reaching back into the index is safe because CalendarSource updates it before reporting a change.
   */
@@ -141,7 +288,18 @@ index e56292787..f889448f8 100644
    const { fromMs, toMs } = cal.getVisibleRange();
    return rowId => source.isInRange(rowId, fromMs, toMs);
  }
-@@ -552,11 +563,11 @@ const cssNavGroup = styled("div", `
+@@ -475,6 +499,10 @@ function numToDate(value: CellValue | undefined): Date | null {
+   return (typeof value === "number" && value && isFinite(value)) ? new Date(value * 1000) : null;
+ }
+ 
++function numToSeconds(value: CellValue | undefined): number | null {
++  return typeof value === "number" && Number.isFinite(value) ? value : null;
++}
++
+ function asText(value: CellValue | undefined): string | null {
+   if (value === null || value === undefined || value === "") { return null; }
+   return typeof value === "string" ? value : String(value);
+@@ -552,11 +580,11 @@ const cssNavGroup = styled("div", `
  // hovered/primary button is raised (position + z-index) so its border paints on top of neighbors.
  const cssPerspectiveGroup = styled(cssButtonGroup, `
    align-items: center;
@@ -156,7 +314,7 @@ index e56292787..f889448f8 100644
    & > .${cssButton.className}:hover,
    & > .${cssButton.className}-primary {
 diff --git a/app/client/components/CalendarWrapper.ts b/app/client/components/CalendarWrapper.ts
-index cf746d44e..bbfd05c21 100644
+index cf746d44e..5e11642be 100644
 --- a/app/client/components/CalendarWrapper.ts
 +++ b/app/client/components/CalendarWrapper.ts
 @@ -1,6 +1,6 @@
@@ -218,7 +376,7 @@ index cf746d44e..bbfd05c21 100644
    /**
     * Loads the TUI module (imports.js keeps one copy) and builds the calendar inside `container`.
     * Returns null if the host was disposed while the module was still loading. Named `load` rather
-@@ -93,9 +128,12 @@ export class CalendarWrapper extends Disposable {
+@@ -93,12 +128,15 @@ export class CalendarWrapper extends Disposable {
    ) {
      super();
      const startDayOfWeek = weekStartToIndex(this._weekStart);
@@ -232,7 +390,11 @@ index cf746d44e..bbfd05c21 100644
 +      month: { startDayOfWeek, dayNames },
        usageStatistics: false,   // never phone home to Google Analytics
        defaultView: perspective,
-       isReadOnly: this._host.isReadOnly(),
+-      isReadOnly: this._host.isReadOnly(),
++      isReadOnly: this._host.isReadOnly() || perspective !== "month",
+       theme: this._calendarTheme(),
+       useFormPopup: false,      // we never use TUI's create/edit form; see the selectDateTime handler
+       useDetailPopup: false,    // we open Grist's Record Card on double-click instead
 @@ -106,7 +144,7 @@ export class CalendarWrapper extends Disposable {
        // selectDateTime directly (no popup): we add the Grist row for the dragged range and open
        // Grist's Record Card on it. Double-click an existing event also opens the Record Card.
@@ -242,7 +404,21 @@ index cf746d44e..bbfd05c21 100644
        calendars: [{
          id: CALENDAR_NAME,
          // Never shown: we use a single calendar, and TUI's popups (which would display this) are
-@@ -256,7 +294,7 @@ export class CalendarWrapper extends Disposable {
+@@ -160,9 +198,12 @@ export class CalendarWrapper extends Disposable {
+ 
+   public setTheme() { this._calendar.setTheme(this._calendarTheme()); }
+ 
+-  public setReadOnly(isReadOnly: boolean) { this._calendar.setOptions({ isReadOnly }); }
++  public setReadOnly(isReadOnly: boolean) {
++    this._calendar.setOptions({ isReadOnly: isReadOnly || this.getViewName() !== "month" });
++  }
+ 
+   public changeView(view: Perspective) {
++    this._calendar.setOptions({ isReadOnly: this._host.isReadOnly() || view !== "month" });
+     this._calendar.changeView(view);
+     this.updateUIAfterNavigation();
+   }
+@@ -256,7 +297,7 @@ export class CalendarWrapper extends Disposable {
      const current = cal.getDate().toDate();
      let title: string;
      if (view === "day") {
@@ -251,7 +427,7 @@ index cf746d44e..bbfd05c21 100644
          weekday: "short", day: "numeric", month: "short", year: "numeric",
        });
      } else if (view === "week") {
-@@ -268,9 +306,10 @@ export class CalendarWrapper extends Disposable {
+@@ -268,9 +309,10 @@ export class CalendarWrapper extends Disposable {
          { day: "numeric" } :
          (sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
        const endFmt: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
@@ -264,7 +440,15 @@ index cf746d44e..bbfd05c21 100644
      }
      this._titleDom.textContent = title;
    }
-@@ -422,10 +461,34 @@ export class CalendarWrapper extends Disposable {
+@@ -330,6 +372,7 @@ export class CalendarWrapper extends Disposable {
+     // from that popup's Save button) when a grid drag completes; it carries the dragged start/end
+     // and all-day flag, which is all we need to seed the new row.
+     cal.on("selectDateTime", async ({ start, end, isAllday }) => {
++      if (this._host.isReadOnly() || this.getViewName() !== "month") { cal.clearGridSelections(); return; }
+       // selectDateTime hands back plain Dates; makeGristDateTime needs a TZDate (it calls .tz()),
+       // so wrap them the same way _getAdjustedDate does.
+       const rowId = await this._host.onCreate(this.tzDate(start), this.tzDate(end), isAllday);
+@@ -422,10 +465,34 @@ export class CalendarWrapper extends Disposable {
    // now-indicator default to different styles ("03 pm" vs "15:44"); format both with one helper so
    // they agree. The drag-selection label can't be templated, so it's hidden via CSS and redrawn as
    // an overlay in _syncSelectionOverlay to match.
@@ -300,7 +484,39 @@ index cf746d44e..bbfd05c21 100644
      };
    }
  
-@@ -599,7 +662,7 @@ export const cssCalendarContainer = styled("div", `
+@@ -525,6 +592,15 @@ export function getCalendarColumns(): ColumnsToMap {
+       allowMultiple: false,
+       strictType: true,
+     },
++    {
++      name: "startTime",
++      title: t("Start Time"),
++      optional: true,
++      type: "Time",
++      description: t("When in the day the event starts. For a start date that holds no time."),
++      allowMultiple: false,
++      strictType: true,
++    },
+     {
+       name: "endDate",
+       title: t("End Date"),
+@@ -534,6 +610,15 @@ export function getCalendarColumns(): ColumnsToMap {
+       allowMultiple: false,
+       strictType: true,
+     },
++    {
++      name: "endTime",
++      title: t("End Time"),
++      optional: true,
++      type: "Time",
++      description: t("When in the day the event ends. For an end date that holds no time."),
++      allowMultiple: false,
++      strictType: true,
++    },
+     {
+       name: "isAllDay",
+       title: t("Is All Day"),
+@@ -599,7 +684,7 @@ export const cssCalendarContainer = styled("div", `
  type CalendarThemeOption = NonNullable<Options["theme"]>;
  
  type TimeFormat = "12h" | "24h";
@@ -309,7 +525,7 @@ index cf746d44e..bbfd05c21 100644
  
  const HOURS_PER_DAY = 24;
  
-@@ -638,18 +701,53 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
+@@ -638,18 +723,53 @@ function formatSelectionLabel(text: string, format: TimeFormat): string | null {
    return null;
  }
  
@@ -368,7 +584,7 @@ index cf746d44e..bbfd05c21 100644
        return weekInfo.firstDay === 1 ? "mon" : "sun";
      }
    } catch (e) {
-@@ -658,6 +756,26 @@ function getLocaleWeekStart(): WeekStart {
+@@ -658,6 +778,26 @@ function getLocaleWeekStart(): WeekStart {
    return "sun";
  }
  
@@ -543,10 +759,120 @@ index 5065470cf..a9aeb019e 100644
              dom.cls("disabled", use => use(this.cursor.rowIndex)! >= this.viewData.all().length - 1),
            ),
 diff --git a/app/client/components/FormRenderer.ts b/app/client/components/FormRenderer.ts
-index bf845eccd..52f31d18d 100644
+index bf845eccd..f455c6cef 100644
 --- a/app/client/components/FormRenderer.ts
 +++ b/app/client/components/FormRenderer.ts
-@@ -472,6 +472,10 @@ class DateTimeRenderer extends BaseTextRenderer {
+@@ -3,12 +3,15 @@ import { bindMarkdown } from "app/client/components/Forms/styles";
+ import { getBrowserGlobals } from "app/client/lib/browserGlobals";
+ import { makeT } from "app/client/lib/localization";
+ import { FormField, FormOptionsSortOrder, getFormOptionsLimit } from "app/client/ui/FormAPI";
++import { JalaliDatePicker } from "app/client/ui/JalaliDatePicker";
+ import { dropdownWithSearch } from "app/client/ui/searchDropdown";
+ import { isXSmallScreenObs, theme, vars } from "app/client/ui2018/cssVars";
+ import { icon } from "app/client/ui2018/icons";
+ import { confirmModal } from "app/client/ui2018/modals";
+ import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
+ import { isAffirmative, isNumber } from "app/common/gutil";
++import { gregorianToJalali, jalaliToGregorian, parseJalaliDateString,
++  shouldUseJalali, toPersianDigits } from "app/common/jalali";
+ import { CellValue } from "app/plugin/GristData";
+ 
+ import {
+@@ -70,6 +73,8 @@ export type FormLayoutNodeType =
+ export interface FormRendererContext {
+   /** Field metadata, keyed by field id. */
+   fields: Record<number, FormField>;
++  /** The document locale is needed even for a published form opened in another language. */
++  docLocale?: string;
+   /** The root of the FormLayoutNode tree. */
+   rootLayoutNode: FormLayoutNode;
+   /** Disables the Submit node if true. */
+@@ -466,12 +471,94 @@ class NumericRenderer extends BaseFieldRenderer {
+ 
+ class DateRenderer extends BaseTextRenderer {
+   protected inputType = "date";
++  private _jalaliInput: HTMLInputElement | null = null;
++  private _jalaliOpen = Observable.create(this, false);
++  private _jalaliDate = Observable.create(this, "");
++  private _jalaliTime = Observable.create(this, "");
++
++  public override input(): any {
++    if (!shouldUseJalali(this.field.options.jalali, this.context.docLocale)) { return super.input(); }
++    this._loadInitial();
++    const hasTime = this.inputType === "datetime-local";
++    const pad = (n: number) => String(n).padStart(2, "0");
++    const input = this._jalaliInput = css.textInput(
++      { type: "text", id: this.id(), required: this.field.options.formRequired,
++        placeholder: "۱۴۰۵/۰۱/۰۱", autocomplete: "off" },
++      dom.prop("value", this._jalaliDate),
++      dom.on("input", (_ev, elem) => {
++        this._jalaliDate.set(elem.value);
++        elem.setCustomValidity(elem.value && !parseJalaliDateString(elem.value) ? "تاریخ شمسی معتبر وارد کنید" : "");
++      }),
++      dom.on("focus", () => this._jalaliOpen.set(true)),
++      dom.on("click", () => this._jalaliOpen.set(true)),
++      preventSubmitOnEnter(),
++      testId("jalali-date-input"),
++    );
++    return dom("div",
++      dom.style("position", "relative"),
++      (wrapper) => {
++        const dismiss = (event: MouseEvent) => {
++          if (!wrapper.contains(event.target as Node)) { this._jalaliOpen.set(false); }
++        };
++        document.addEventListener("mousedown", dismiss);
++        dom.update(wrapper, dom.onDispose(() => document.removeEventListener("mousedown", dismiss)));
++      },
++      input,
++      hasTime ? css.textInput({ "type": "time", "aria-label": "ساعت" },
++        dom.prop("value", this._jalaliTime),
++        dom.on("input", (_ev, elem) => this._jalaliTime.set(elem.value))) : null,
++      dom("input", { type: "hidden", name: this.name() },
++        dom.prop("value", (use) => {
++          const j = parseJalaliDateString(use(this._jalaliDate));
++          if (!j) { return ""; }
++          const g = jalaliToGregorian(j.jy, j.jm, j.jd);
++          const day = `${g.gy}-${pad(g.gm)}-${pad(g.gd)}`;
++          return hasTime ? `${day}T${use(this._jalaliTime) || "00:00"}` : day;
++        })),
++      dom.domComputed(this._jalaliOpen, (open) => {
++        if (!open) { return null; }
++        const picker = new JalaliDatePicker({
++          initial: parseJalaliDateString(this._jalaliDate.get()),
++          onPick: j => setTimeout(() => {
++            if (this.isDisposed()) { return; }
++            this._jalaliDate.set(toPersianDigits(`${j.jy}/${pad(j.jm)}/${pad(j.jd)}`));
++            input.setCustomValidity("");
++            this._jalaliOpen.set(false);
++          }, 0),
++          onClose: () => setTimeout(() => { if (!this.isDisposed()) { this._jalaliOpen.set(false); } }, 0),
++        });
++        const pickerDom = picker.getDom();
++        dom.update(pickerDom, dom.autoDispose(picker));
++        return pickerDom;
++      }),
++    );
++  }
++
++  public override resetInput(): void {
++    if (!shouldUseJalali(this.field.options.jalali, this.context.docLocale)) { return super.resetInput(); }
++    this._loadInitial();
++    this._jalaliInput?.setCustomValidity("");
++    this._jalaliOpen.set(false);
++  }
++
++  private _loadInitial() {
++    const initial = this.getInitialValue() || "";
++    const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}(?::\d{2})?))?/.exec(initial);
++    if (!match) { this._jalaliDate.set(""); this._jalaliTime.set(""); return; }
++    const j = gregorianToJalali(Number(match[1]), Number(match[2]), Number(match[3]));
++    this._jalaliDate.set(toPersianDigits(`${j.jy}/${String(j.jm).padStart(2, "0")}/${String(j.jd).padStart(2, "0")}`));
++    this._jalaliTime.set(match[4] || "");
++  }
+ }
+ 
+-class DateTimeRenderer extends BaseTextRenderer {
++class DateTimeRenderer extends DateRenderer {
    protected inputType = "datetime-local";
  }
  
@@ -557,7 +883,7 @@ index bf845eccd..52f31d18d 100644
  export const selectPlaceholder = () => t("Select...");
  
  class ChoiceRenderer extends BaseFieldRenderer  {
-@@ -1034,6 +1038,7 @@ const FieldRenderers = {
+@@ -1034,6 +1121,7 @@ const FieldRenderers = {
    ChoiceList: ChoiceListRenderer,
    Date: DateRenderer,
    DateTime: DateTimeRenderer,
@@ -566,29 +892,50 @@ index bf845eccd..52f31d18d 100644
    RefList: RefListRenderer,
    Attachments: AttachmentsRenderer,
 diff --git a/app/client/components/Forms/Field.ts b/app/client/components/Forms/Field.ts
-index cca66ec3c..ccaaaaca3 100644
+index cca66ec3c..0b787ce2a 100644
 --- a/app/client/components/Forms/Field.ts
 +++ b/app/client/components/Forms/Field.ts
-@@ -524,6 +524,18 @@ class DateTimeModel extends Question {
-   }
- }
+@@ -23,6 +23,7 @@ import { cssRadioInput } from "app/client/ui2018/radio";
+ import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
+ import { isBlankValue } from "app/common/gristTypes";
+ import { Constructor, not } from "app/common/gutil";
++import { shouldUseJalali } from "app/common/jalali";
  
-+class TimeModel extends Question {
-+  public renderInput() {
-+    return dom("div",
-+      css.cssInput(
-+        dom.prop("name", this.model.colId),
-+        { type: "time", style: "margin-right: 5px;" },
+ import {
+   BindableValue,
+@@ -506,7 +507,8 @@ class DateModel extends Question {
+     return dom("div",
+       css.cssInput(
+         dom.prop("name", this.model.colId),
+-        { type: "date", style: "margin-right: 5px;" },
++        { type: shouldUseJalali() ? "text" : "date", placeholder: shouldUseJalali() ? "۱۴۰۵/۰۱/۰۱" : "",
++          style: "margin-right: 5px;" },
+       ),
+     );
+   }
+@@ -517,7 +519,20 @@ class DateTimeModel extends Question {
+     return dom("div",
+       css.cssInput(
+         dom.prop("name", this.model.colId),
+-        { type: "datetime-local", style: "margin-right: 5px;" },
++        { type: shouldUseJalali() ? "text" : "datetime-local", placeholder: shouldUseJalali() ? "۱۴۰۵/۰۱/۰۱ ۱۲:۰۰" : "",
++          style: "margin-right: 5px;" },
 +      ),
 +      dom.style("width", "100%"),
 +    );
 +  }
 +}
 +
- class RefListModel extends Question {
-   protected options: Computed<{ label: string, value: string }[]>;
- 
-@@ -690,6 +702,7 @@ function fieldConstructor(type: string): Constructor<Question> {
++class TimeModel extends Question {
++  public renderInput() {
++    return dom("div",
++      css.cssInput(
++        dom.prop("name", this.model.colId),
++        { type: "time", style: "margin-right: 5px;" },
+       ),
+       dom.style("width", "100%"),
+     );
+@@ -690,6 +705,7 @@ function fieldConstructor(type: string): Constructor<Question> {
      case "ChoiceList": return ChoiceListModel;
      case "Date": return DateModel;
      case "DateTime": return DateTimeModel;
@@ -642,7 +989,7 @@ index 36a14e2ff..a44ceecd9 100644
                placement: "top-end",
              });
 diff --git a/app/client/components/GridView.ts b/app/client/components/GridView.ts
-index a468e9119..f1bea2548 100644
+index a468e9119..4196d71e9 100644
 --- a/app/client/components/GridView.ts
 +++ b/app/client/components/GridView.ts
 @@ -20,6 +20,7 @@ import * as kd from "app/client/lib/koDom";
@@ -743,11 +1090,11 @@ index a468e9119..f1bea2548 100644
     *        |0____|1____|..5|6__*_|         Returns 6
     *        |0____|1____|..5|6____| *       Returns 6
     **/
-+  // Convert a mouse event's pageX into "flow" coordinates: a distance from the flow-start edge
++  // Convert a mouse event's clientX into "flow" coordinates: a distance from the flow-start edge
 +  // of the scroll pane (the left edge in LTR, the right edge in RTL).
 +  protected _mouseFlowX(event: MouseEvent): number {
 +    const rect = this.scrollPane.getBoundingClientRect();
-+    return isRtl() ? rect.right - event.pageX : event.pageX - rect.left;
++    return isRtl() ? rect.right - event.clientX : event.clientX - rect.left;
 +  }
 +
    protected getMousePosCol(mouseX: number) {
@@ -759,7 +1106,7 @@ index a468e9119..f1bea2548 100644
 -    // the whole screen, it still can be scrolled, so 0px is not equal to A column yet.
 -    const gridX = mouseX - headerOffset;
 +    const cornerRect = this._cornerDom.getBoundingClientRect();
-+    // Convert the mouse x from page coordinates into "flow" coordinates: a left-to-right
++    // Convert the mouse x from viewport coordinates into "flow" coordinates: a left-to-right
 +    // distance from the start of the first data column (which is the right edge for RTL).
 +    const gridX = isRtl() ? cornerRect.left - mouseX : mouseX - cornerRect.right;
      // Total width of frozen columns (if zero, no frozen column set)
@@ -798,7 +1145,17 @@ index a468e9119..f1bea2548 100644
              }, this.scrolly.getScrollPos());
            }),
  
-@@ -1589,7 +1618,7 @@ export default class GridView extends BaseView {
+@@ -1557,7 +1586,8 @@ export default class GridView extends BaseView {
+                     },
+                     dom.style("width", field.widthPx),
+                     dom.style("borderRightWidth", v.borderWidthPx),
+-                    viewCommon.makeResizable(field.width, { shouldSave: !this.isReadonly }),
++                    viewCommon.makeResizable(field.width, { shouldSave: !this.isReadonly,
++                      handles: isRtl() ? "w" : "e", isFlex: isRtl() }),
+                     kd.toggleClass("selected", () => ko.unwrap(this.isColSelected.at(field._index()!)!)),
+                     dom.on("contextmenu", (ev) => {
+                     // This is a little hack to position the menu the same way as with a click
+@@ -1589,7 +1619,7 @@ export default class GridView extends BaseView {
                        dom.on("click", ev =>
                          this.maybeSelectColumn((ev.currentTarget as HTMLElement).parentElement!, field)),
                        (elem: Element) => {
@@ -807,7 +1164,7 @@ index a468e9119..f1bea2548 100644
                            elem,
                            ctl => this._columnFilterMenu(ctl, field, { showAllFiltersButton: true }),
                            {
-@@ -1621,7 +1650,11 @@ export default class GridView extends BaseView {
+@@ -1621,7 +1651,11 @@ export default class GridView extends BaseView {
            ), // END COL HEADER BOX
  
            koDomScrolly.scrolly(data, {
@@ -820,16 +1177,16 @@ index a468e9119..f1bea2548 100644
              cb: this._onRenderedVisibleRows.bind(this),
            }, renderRow.bind(this)),
  
-@@ -1960,7 +1993,7 @@ export default class GridView extends BaseView {
+@@ -1960,7 +1994,7 @@ export default class GridView extends BaseView {
    protected colMouseMove(event: MouseEvent) {
      if (this.gristDoc.docModel.editingFormula.peek()) { return; }
  
 -    const currentCol = Math.min(this.getMousePosCol(event.pageX),
-+    const currentCol = Math.min(this.getMousePosCol(this._mouseFlowX(event)),
++    const currentCol = Math.min(this.getMousePosCol(event.clientX),
        this.viewSection.viewFields().peekLength - 1);
      this.cellSelector.col.end(currentCol);
    }
-@@ -2070,12 +2103,14 @@ export default class GridView extends BaseView {
+@@ -2070,12 +2104,14 @@ export default class GridView extends BaseView {
      const colStart = this.cellSelector.colLower();
      const colEnd = this.cellSelector.colUpper();
      const shadowWidth = this.colRightOffsets.peek().getCumulativeValueRange(colStart, colEnd + 1);
@@ -848,16 +1205,16 @@ index a468e9119..f1bea2548 100644
      this.cellSelector.currentDragType(selector.COL);
      this.cellSelector.col.dropIndex(this.cellSelector.colLower());
    }
-@@ -2110,7 +2145,7 @@ export default class GridView extends BaseView {
+@@ -2110,7 +2146,7 @@ export default class GridView extends BaseView {
    }
  
    protected dragCols(event: MouseEvent) {
 -    let dropIndex = Math.min(this.getMousePosCol(event.pageX),
-+    let dropIndex = Math.min(this.getMousePosCol(this._mouseFlowX(event)),
++    let dropIndex = Math.min(this.getMousePosCol(event.clientX),
        this.viewSection.viewFields().peekLength - 1);
      if (this.cellSelector.containsCol(dropIndex)) {
        dropIndex = this.cellSelector.colLower();
-@@ -2135,7 +2170,7 @@ export default class GridView extends BaseView {
+@@ -2135,7 +2171,7 @@ export default class GridView extends BaseView {
      }
      this.cellSelector.col.linePos(linePos + "px");
      this.cellSelector.col.dropIndex(dropIndex);
@@ -866,7 +1223,7 @@ index a468e9119..f1bea2548 100644
    }
  
    protected dropRows() {
-@@ -2366,12 +2401,13 @@ export default class GridView extends BaseView {
+@@ -2366,12 +2402,13 @@ export default class GridView extends BaseView {
  
        // Left and right pixel edge of 'viewport', starting from edge of row nums.
        const frozenWidth = this.frozenWidth.peek();
@@ -882,7 +1239,7 @@ index a468e9119..f1bea2548 100644
      }
    }
  
-@@ -2608,6 +2644,37 @@ function calcZebra(hex: string) {
+@@ -2608,6 +2645,37 @@ function calcZebra(hex: string) {
    return `#${convert.hsl.hex(hsl)}`;
  }
  
@@ -920,7 +1277,7 @@ index a468e9119..f1bea2548 100644
  // Currently dom.style('--custom-prop', value) from grainjs doesn't work for "custom variable"
  // properties, so we add a helper to do that. TODO: fix grainjs to support this.
  function styleCustomVar(property: string, valueObs: BindableValue<string | number>): DomElementMethod {
-@@ -2624,8 +2691,7 @@ function scrollBar(): { width: number; height: number } {
+@@ -2624,8 +2692,7 @@ function scrollBar(): { width: number; height: number } {
  
  const cssFreeSpace = styled("div", `
    position: absolute;
@@ -1003,6 +1360,71 @@ index f3d82213b..85cb0173b 100644
      this._popper = createPopper(_triggerElem, content, popperOptions);
      this.onDispose(() => this._popper.destroy());
    }
+diff --git a/app/client/lib/imports.js b/app/client/lib/imports.js
+index c48cdfc61..6ad6093d2 100644
+--- a/app/client/lib/imports.js
++++ b/app/client/lib/imports.js
+@@ -33,7 +33,13 @@ exports.loadEmojiPicker = () => import("app/client/ui/EmojiPicker" /* webpackChu
+ exports.loadMarkedKatex = () => Promise.all([
+   import("marked-katex-extension" /* webpackChunkName: "katex" */),
+   import("katex/contrib/mhchem" /* webpackChunkName: "katex" */),
+-  loadCss("katex/katex.min.css"),
++  // The stylesheet only dresses the math up: without it a formula still renders, in plain fonts.
++  // So a failure to fetch it must not reject this promise -- rejecting turns every comment save
++  // and every Markdown cell into an "Unexpected error" toast ("Failed to load
++  // katex/katex.min.css") for something that is cosmetic. static/katex is a symlink into
++  // node_modules, which not every packaged tree keeps, so the real-file copy that build.sh makes
++  // is tried as well.
++  loadCssFirstAvailable(["katex/katex.min.css", "katex-dist/katex.min.css"]),
+ ]).then(([m]) => m.default);
+ exports.loadMomentTimezone = () => import("moment-timezone").then(m => m.default);
+ exports.loadPlotly = () => import("plotly.js-basic-dist" /* webpackChunkName: "plotly" */);
+@@ -46,7 +52,9 @@ exports.loadToastUICalendar = () => {
+   if (!_toastUICalendarPromise) {
+     _toastUICalendarPromise = Promise.all([
+       import("@toast-ui/calendar" /* webpackChunkName: "toastui-calendar" */),
+-      loadCss("toastui-calendar.min.css"),
++      // Same reasoning as for KaTeX above: the stylesheet is not worth failing the whole widget
++      // over, and there is a real-file copy to fall back on.
++      loadCssFirstAvailable(["toastui-calendar.min.css", "toastui-calendar-dist.min.css"]),
+     ]).then(([mod]) => ({Calendar: mod.default, TZDate: mod.TZDate}));
+     // If loading fails (offline, chunk error), drop the memo so a later mount can retry instead of
+     // being stuck with the rejected promise forever.
+@@ -69,7 +77,33 @@ function loadCss(fileName) {
+     link.href = fileName;
+     link.dataset.gristCss = fileName;
+     link.onload = () => resolve();
+-    link.onerror = () => reject(new Error(`Failed to load ${fileName}`));
++    link.onerror = () => {
++      // Drop the failed <link>: leaving it in place would make every later attempt find it by its
++      // data-grist-css marker and report success for a stylesheet that never loaded.
++      link.remove();
++      reject(new Error(`Failed to load ${fileName}`));
++    };
+     document.head.appendChild(link);
+   });
+ }
++
++/**
++ * Loads the first stylesheet of the list that the server actually has, and resolves either way.
++ *
++ * These are the stylesheets Grist serves out of static/ as symlinks into node_modules (KaTeX's,
++ * the calendar's). A tree that lost its symlinks -- a ZIP download, a copy that did not keep
++ * links -- has nothing to serve there, and the caller would otherwise fail for want of cosmetics:
++ * an unstyled formula or calendar is a far better outcome than an "Unexpected error" toast on
++ * every save. Hence the warnings rather than a rejection, and hence build.sh also writes real
++ * copies of these files into static/ (the "-dist" names) for this function to fall back on.
++ */
++async function loadCssFirstAvailable(fileNames) {
++  for (const fileName of fileNames) {
++    try {
++      return await loadCss(fileName);
++    } catch (err) {
++      console.warn(`Grist: ${err.message}`);
++    }
++  }
++  return undefined;
++}
 diff --git a/app/client/lib/koDomScrolly.js b/app/client/lib/koDomScrolly.js
 index 051771254..b678032a7 100644
 --- a/app/client/lib/koDomScrolly.js
@@ -1030,7 +1452,7 @@ index 051771254..b678032a7 100644
   * @param {Function} itemCreateFunc A function called as `itemCreateFunc(item)` for a number of
   *    item models (which can get assigned to different items in `data`). Must return a single
 diff --git a/app/client/lib/localization.ts b/app/client/lib/localization.ts
-index 67800820d..232742f19 100644
+index 67800820d..b8c65024f 100644
 --- a/app/client/lib/localization.ts
 +++ b/app/client/lib/localization.ts
 @@ -1,4 +1,6 @@
@@ -1050,7 +1472,7 @@ index 67800820d..232742f19 100644
    // Initialize localization plugin
    try {
      // We don't await this promise, as it is resolved synchronously due to initImmediate: false.
-@@ -64,6 +69,33 @@ export async function setupLocale() {
+@@ -64,11 +69,38 @@ export async function setupLocale() {
    }
  }
  
@@ -1078,12 +1500,18 @@ index 67800820d..232742f19 100644
 +
 +/** Whether the interface is currently mirrored (Persian, Arabic, Hebrew, ...). */
 +export function isRtlInterface(): boolean {
-+  return document.documentElement.getAttribute("dir") === "rtl";
++  return typeof document !== "undefined" && document.documentElement.getAttribute("dir") === "rtl";
 +}
 +
  export function detectCurrentLang() {
    const { userLocale, supportedLngs } = getGristConfig();
    const detected = userLocale ||
+     document.cookie.match(/grist_user_locale=([^;]+)/)?.[1] ||
+-    window.navigator.language ||
++    (window as any).gristDesktopDefaultLocale || window.navigator.language ||
+     "en";
+   const supportedList = supportedLngs ?? ["en"];
+   // If we have this language in the list (or more general version) mark it as selected.
 diff --git a/app/client/lib/popupControl.ts b/app/client/lib/popupControl.ts
 index ae177c6a8..1c101aa2b 100644
 --- a/app/client/lib/popupControl.ts
@@ -1116,44 +1544,42 @@ index ae177c6a8..1c101aa2b 100644
    return ctl;
  }
 diff --git a/app/client/models/ColumnACIndexes.ts b/app/client/models/ColumnACIndexes.ts
-index 56d833a0e..20e28cfbb 100644
+index 56d833a0e..b0ac50f0b 100644
 --- a/app/client/models/ColumnACIndexes.ts
 +++ b/app/client/models/ColumnACIndexes.ts
-@@ -12,7 +12,7 @@ import { ACIndex, ACIndexImpl, normalizeText } from "app/client/lib/ACIndex";
+@@ -9,6 +9,7 @@
+  * It is currently used for auto-complete in the ReferenceEditor and ReferenceListEditor widgets.
+  */
+ import { ACIndex, ACIndexImpl, normalizeText } from "app/client/lib/ACIndex";
++import { isRtlInterface } from "app/client/lib/localization";
  import { ColumnCache } from "app/client/models/ColumnCache";
  import { UserError } from "app/client/models/errors";
  import { TableData } from "app/client/models/TableData";
--import { localeCompare, nativeCompare } from "app/common/gutil";
-+import { nativeCompare } from "app/common/gutil";
- import { BaseFormatter } from "app/common/ValueFormatter";
- 
- export interface ICellItem {
-@@ -52,14 +52,17 @@ export class ColumnACIndexes {
+@@ -52,8 +53,22 @@ export class ColumnACIndexes {
          const cleanText = normalizeText(text);
          return { rowId, text, cleanText };
        })
 -      .filter(item => filter?.(item) ?? true)
 -      .sort(itemCompare);
 +      .filter(item => filter?.(item) ?? true);
-+    // Keep the order rows appear in the source table (its manualSort column), rather than
-+    // sorting alphabetically: a Reference dropdown shows the choices in table order.
-+    const manualSortCol = this._tableData.getColValues("manualSort");
-+    const sortKey = new Map<number, number>();
-+    rowIds.forEach((rowId, i) => {
-+      const key = manualSortCol?.[i];
-+      sortKey.set(rowId, typeof key === "number" ? key : Number.POSITIVE_INFINITY);
-+    });
-+    items.sort((a, b) => (sortKey.get(a.rowId as number) ?? 0) - (sortKey.get(b.rowId as number) ?? 0) ||
-+      nativeCompare(a.rowId as number, b.rowId as number));
++    if (isRtlInterface()) {
++      // In a right-to-left interface a Reference dropdown shows the choices in the order the
++      // rows appear in the source table (its manualSort column), rather than alphabetically.
++      const manualSortCol = this._tableData.getColValues("manualSort");
++      const sortKey = new Map<number, number>();
++      rowIds.forEach((rowId, i) => {
++        const key = manualSortCol?.[i];
++        sortKey.set(rowId, typeof key === "number" ? key : Number.POSITIVE_INFINITY);
++      });
++      items.sort((a, b) => (sortKey.get(a.rowId as number) ?? 0) - (sortKey.get(b.rowId as number) ?? 0) ||
++        nativeCompare(a.rowId as number, b.rowId as number));
++    } else {
++      // A left-to-right interface keeps the upstream best-match (alphabetical) order.
++      items.sort(itemCompare);
++    }
      return new ACIndexImpl(items);
    }
  }
--
--function itemCompare(a: ICellItem, b: ICellItem) {
--  return localeCompare(a.cleanText, b.cleanText) ||
--    localeCompare(a.text, b.text) ||
--    nativeCompare(a.rowId, b.rowId);
--}
 diff --git a/app/client/models/ColumnFilterMenuModel.ts b/app/client/models/ColumnFilterMenuModel.ts
 index 5fd0fac81..2a885a62a 100644
 --- a/app/client/models/ColumnFilterMenuModel.ts
@@ -1221,8 +1647,392 @@ index ea6234118..727b2e328 100644
          isRemainingUsersMenuOpen.set(true);
          ctl.onDispose(() => isRemainingUsersMenuOpen.set(false));
          return buildRemainingUsersList(ctl, usersObs);
+diff --git a/app/client/ui/CalendarConfigModal.ts b/app/client/ui/CalendarConfigModal.ts
+index 33e1db0b8..ab3dea86e 100644
+--- a/app/client/ui/CalendarConfigModal.ts
++++ b/app/client/ui/CalendarConfigModal.ts
+@@ -4,14 +4,15 @@ import { makeT } from "app/client/lib/localization";
+ import { ColumnRec, ViewSectionRec } from "app/client/models/DocModel";
+ import { WidgetColumnMapping } from "app/client/models/entities/ViewSectionRec";
+ import { cssLabel, cssRow } from "app/client/ui/RightPanelStyles";
+-import { buttonSelect, cssButtonSelect } from "app/client/ui2018/buttonSelect";
+-import { theme } from "app/client/ui2018/cssVars";
++import { buttonSelect } from "app/client/ui2018/buttonSelect";
++import { theme, vars } from "app/client/ui2018/cssVars";
+ import { IOptionFull, select } from "app/client/ui2018/menus";
+ import { saveModal } from "app/client/ui2018/modals";
+ import { ColumnToMapImpl } from "app/common/ColumnToMap";
+ import { isDateOnlyType } from "app/common/gristTypes";
+ 
+ import { Computed, dom, Observable, styled, UseCB } from "grainjs";
++import moment from "moment-timezone";
+ 
+ const t = makeT("CalendarConfigModal");
+ const testId = makeTestId("test-calendar-setup-");
+@@ -26,14 +27,15 @@ const CREATE_NEW = "create-new";
+ type DateMode = "date" | "datetime";
+ 
+ // A slot select holds either a real column rowId (a positive number), the CREATE_NEW sentinel,
+-// or 0 for "none" (only the optional End slot can be 0).
++// or 0 for "none" (only the optional slots can be 0).
+ type SlotValue = number | typeof CREATE_NEW;
+ 
+ /**
+  * Blocking setup dialog shown when a calendar widget is first added before its columns are
+- * mapped. It lets the user pick or create the Start (required), End (optional) and Title
+- * (required) columns, choose whether dates carry a time, and writes both the column mapping
+- * and the default view back to the section.
++ * mapped. It lets the user pick or create the columns the calendar reads -- the start and end of
++ * each event, the time of day when the date columns hold none, the title, and the category the
++ * events are grouped and colored by -- and writes both the column mapping and the default view
++ * back to the section.
+  *
+  * The mapping is stored the same way the right-panel picker stores it: as colRefs (rowIds)
+  * under `viewSection.customDef.columnsMapping` (see CustomSectionConfig.ts). Column creation
+@@ -53,57 +55,98 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+     // A locked table forbids adding columns, so - as with a summary - offer existing columns only.
+     const canCreateColumns = !isSummary && !section.table.peek().disableAddRemoveColumns.peek();
+ 
+-    // Slot selections. Start/Title default to "create new"; End defaults to "none" (0).
+-    const startVal = Observable.create<SlotValue>(owner, canCreateColumns ? CREATE_NEW : 0);
++    // Slot selections. Start/Title default to "create new"; the optional slots default to "none"
++    // (0). A time slot stays "none" until the reader asks for one: a start column created here in
++    // date+time mode is a DateTime, which already holds its own time of day, so a Time column
++    // beside it would only contradict it.
++    const firstSlot = canCreateColumns ? CREATE_NEW : 0;
++    const startVal = Observable.create<SlotValue>(owner, firstSlot);
+     const endVal = Observable.create<SlotValue>(owner, 0);
+-    const titleVal = Observable.create<SlotValue>(owner, canCreateColumns ? CREATE_NEW : 0);
++    const titleVal = Observable.create<SlotValue>(owner, firstSlot);
++    const groupVal = Observable.create<SlotValue>(owner, 0);
++    const startTimeVal = Observable.create<SlotValue>(owner, 0);
++    const endTimeVal = Observable.create<SlotValue>(owner, 0);
+ 
+     const dateCol = new ColumnToMapImpl({ name: "startDate", type: "Date,DateTime", strictType: true });
+     const textCol = new ColumnToMapImpl({ name: "title", type: "Text", strictType: true });
++    const timeCol = new ColumnToMapImpl({ name: "startTime", type: "Time", strictType: true });
++    const choiceCol = new ColumnToMapImpl({ name: "type", type: "Choice,ChoiceList", strictType: true });
+ 
+     // Existing columns of the section's table, by type group, as dropdown options.
+     const dateColumns = Computed.create(owner, use =>
+       use(section.columns).filter(col => dateCol.canByMapped(use(col.pureType))));
+     const textColumns = Computed.create(owner, use =>
+       use(section.columns).filter(col => textCol.canByMapped(use(col.pureType))));
++    const timeColumns = Computed.create(owner, use =>
++      use(section.columns).filter(col => timeCol.canByMapped(use(col.pureType))));
++    const choiceColumns = Computed.create(owner, use =>
++      use(section.columns).filter(col => choiceCol.canByMapped(use(col.pureType))));
+ 
+     const createNewOption: IOptionFull<SlotValue>[] = !canCreateColumns ? [] :
+       [{ value: CREATE_NEW, label: t("Create new column"), icon: "Plus" }];
++    const noneOption: IOptionFull<SlotValue>[] = [{ value: 0, label: t("None") }];
++    const columnOptions = (columns: Observable<ColumnRec[]>) =>
++      Computed.create(owner, (use): IOptionFull<SlotValue>[] => [
++        ...createNewOption,
++        ...noneOption,
++        ...use(columns).map(
++          col => ({ value: col.getRowId(), label: use(col.label), icon: "FieldColumn" as const })),
++      ]);
+     const dateOptions = (includeNone: boolean) => Computed.create(owner, (use): IOptionFull<SlotValue>[] => [
+       ...createNewOption,
+-      ...(includeNone ? [{ value: 0, label: t("None") } as IOptionFull<SlotValue>] : []),
++      ...(includeNone ? noneOption : []),
+       ...use(dateColumns).map(col => ({ value: col.getRowId(), label: use(col.label), icon: "FieldColumn" as const })),
+     ]);
+     const titleOptions = Computed.create(owner, (use): IOptionFull<SlotValue>[] => [
+       ...createNewOption,
+-      { value: 0, label: t("None") } as IOptionFull<SlotValue>,
++      ...noneOption,
+       ...use(textColumns).map(col => ({ value: col.getRowId(), label: use(col.label), icon: "FieldColumn" as const })),
+     ]);
++    const timeOptions = columnOptions(timeColumns);
++    const groupOptions = columnOptions(choiceColumns);
+ 
+-    // When an existing Start column is chosen, its type fixes the date mode (and locks the
+-    // toggle): a Date column means date-only, a DateTime column means date+time. Creating a
+-    // new column leaves the choice to the user.
+-    const startIsExisting = Computed.create(owner, use => !canCreateColumns || isRealColumn(use(startVal)));
++    // An existing Start column suggests the mode: a Date column reads as date-only, a DateTime as
++    // date+time. It no longer decides it -- the toggle stays usable, because a Date column can
++    // carry a time of day through a Time column beside it, and because a reader who wants the
++    // week view should not have to change a column's type to get it.
+     owner.autoDispose(startVal.addListener((val) => {
+       const col = colFor(section, val);
+       if (col) { dateMode.set(isDateOnlyType(col.pureType.peek()) ? "date" : "datetime"); }
+     }));
+ 
+-    // The date flavor (true = date-only, false = date+time) a slot will actually resolve to:
+-    // an existing column keeps its own type; a "Create new column" slot takes the toggle's mode.
+-    // Returns null for the "none" slot, which imposes no constraint.
+-    const slotIsDateOnly = (use: UseCB, val: SlotValue): boolean | null => {
++    // Whether a slot's date column can hold no time of day: an existing Date column can't (and so
++    // offers a Time column beside it); a DateTime column can; a column created here follows the
++    // mode. Null for a slot with no column, which needs no time either.
++    const resolvesDateOnly = (use: UseCB, val: SlotValue): boolean | null => {
++      if (val === 0) { return null; }
+       if (val === CREATE_NEW) { return use(dateMode) === "date"; }
+       const col = colFor(section, val);
+       return col ? isDateOnlyType(use(col.pureType)) : null;
+     };
+ 
+-    // Mixed-type guard: if Start and End resolve to different date flavors (Date vs DateTime),
+-    // we can't render them consistently, so block save with an inline message. This covers a new
+-    // column vs an existing one too, since a new column's type follows the date/time toggle.
++    // A time slot is offered only where it can mean something: beside a date column that holds no
++    // time of day, in the mode that wants times. Everywhere else it would either repeat what a
++    // DateTime column already says or contradict the date-only choice.
++    const startTimeVisible = Computed.create(owner, use =>
++      use(dateMode) === "datetime" && resolvesDateOnly(use, use(startVal)) === true);
++    const endTimeVisible = Computed.create(owner, use =>
++      use(dateMode) === "datetime" && resolvesDateOnly(use, use(endVal)) === true);
++
++    // Whether the events a slot describes happen at a time of day: a DateTime column says so
++    // itself, a Date column says so through the Time column mapped beside it.
++    const slotHasTime = (use: UseCB, dateVal: SlotValue, timeVal: SlotValue): boolean | null => {
++      const dateOnly = resolvesDateOnly(use, dateVal);
++      if (dateOnly === null) { return null; }
++      return dateOnly ? (timeVal !== 0) : true;
++    };
++
++    // Mixed-flavor guard: if Start and End disagree about carrying a time (one a DateTime, the
++    // other a bare Date), the grid can't draw them consistently, so block save with an inline
++    // message. This covers a new column vs an existing one too, since a new column's type follows
++    // the date/time toggle, and a Date column with a Time column beside it counts as timed.
+     const mixedTypeError = Computed.create(owner, (use) => {
+-      const start = slotIsDateOnly(use, use(startVal));
+-      const end = slotIsDateOnly(use, use(endVal));
++      const start = slotHasTime(use, use(startVal), use(startTimeVal));
++      const end = slotHasTime(use, use(endVal), use(endTimeVal));
+       if (start === null || end === null) { return ""; }
+       if (start !== end) {
+         return t("Start and end must be the same date type.");
+@@ -111,6 +154,11 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+       return "";
+     });
+ 
++    // Whether the start of an event carries a time of day, which decides the view the calendar
++    // opens in: the week view for timed events, the month view for events that last whole days.
++    const startHasTime = Computed.create(owner, use =>
++      slotHasTime(use, use(startVal), use(startTimeVal)));
++
+     const noDateColumns = Computed.create(owner, use => isSummary && use(dateColumns).length === 0);
+     const noTextColumns = Computed.create(owner, use => isSummary && use(textColumns).length === 0);
+ 
+@@ -133,7 +181,9 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+       // A bare "DateTime" makes the engine default to America/New_York; created columns must carry
+       // the doc timezone (same convention as TypeConversion.addColTypeSuffix) so the grid, formulas
+       // and exports agree with what the calendar renders.
+-      const dateType = mode === "date" ? "Date" : `DateTime:${gristDoc.docInfo.timezone.peek()}`;
++      const zone = gristDoc.docInfo.timezone.peek();
++      const timezone = zone && moment.tz.zone(zone) ? zone : "UTC";
++      const dateType = mode === "date" ? "Date" : `DateTime:${timezone}`;
+       // insertColumn passes nestInActiveBundle:true, so with this outer bundle active each new
+       // column folds into the single "Configure calendar" action. One undo then backs out the
+       // columns, the mapping and the view together, and a failed mapping write leaves no orphans.
+@@ -141,12 +191,22 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+         const startRef = await resolveColumn(startVal.get(), dateType, t("Start"));
+         const endRef = await resolveColumn(endVal.get(), dateType, t("End"));
+         const titleRef = await resolveColumn(titleVal.get(), "Text", t("Title"));
++        const groupRef = await resolveColumn(groupVal.get(), "Choice", t("Grouping"));
++        // A hidden time slot is not offered and must not be written, whatever it was left holding
++        // from when it was visible.
++        const startTimeRef = startTimeVisible.get() ?
++          await resolveColumn(startTimeVal.get(), "Time", t("Start time")) : null;
++        const endTimeRef = endTimeVisible.get() ?
++          await resolveColumn(endTimeVal.get(), "Time", t("End time")) : null;
+         const existing = section.customDef.columnsMapping.peek() || {};
+         const mapping: WidgetColumnMapping = { ...existing, startDate: startRef };
+-        if (endRef) { mapping.endDate = endRef; } else { delete mapping.endDate; }
+-        if (titleRef) { mapping.title = titleRef; } else { delete mapping.title; }
++        setSlot(mapping, "endDate", endRef);
++        setSlot(mapping, "title", titleRef);
++        setSlot(mapping, "type", groupRef);
++        setSlot(mapping, "startTime", startTimeRef);
++        setSlot(mapping, "endTime", endTimeRef);
+         await section.customDef.columnsMapping.setAndSave(mapping);
+-        await section.optionsObj.prop("calendarViewPerspective").setAndSave(perspectiveFor(mode));
++        await section.optionsObj.prop("calendarViewPerspective").setAndSave(perspectiveFor(startHasTime.get()));
+       });
+     }
+ 
+@@ -163,7 +223,7 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+           buttonSelect<DateMode>(dateMode, [
+             { value: "date", label: t("Date only") },
+             { value: "datetime", label: t("Date + time") },
+-          ], cssButtonSelect.cls("-disabled", startIsExisting), testId("mode")),
++          ], testId("mode")),
+         ),
+         cssLabel(t("Start")),
+         cssRow(select(startVal, dateOptions(false), { defaultLabel: t("Select a column") }), testId("start")),
+@@ -171,24 +231,56 @@ export function buildCalendarSetupModal(section: ViewSectionRec, gristDoc: Grist
+           t("This summary table has no date column. Add a formula column such as MIN($group.Date) first."),
+           testId("summary-hint"),
+         ))),
++        // The time of day, for a start column that holds a date and nothing else.
++        dom.maybe(startTimeVisible, () => [
++          cssLabel(t("Start time")),
++          cssRow(
++            select(startTimeVal, timeOptions, { defaultLabel: t("None") }),
++            testId("start-time"),
++          ),
++          cssRow(cssHint(t("When in the day the event starts."))),
++        ]),
+         cssLabel(t("End (optional)")),
+         cssRow(select(endVal, dateOptions(true), { defaultLabel: t("None") }), testId("end")),
++        dom.maybe(endTimeVisible, () => [
++          cssLabel(t("End time")),
++          cssRow(
++            select(endTimeVal, timeOptions, { defaultLabel: t("None") }),
++            testId("end-time"),
++          ),
++          cssRow(cssHint(t("When in the day the event ends."))),
++        ]),
+         cssLabel(t("Title (optional)")),
+         cssRow(select(titleVal, titleOptions, { defaultLabel: t("None") }), testId("title")),
+         dom.maybe(noTextColumns, () => cssRow(cssError(
+           t("This summary table has no text column. Events will show without labels."),
+           testId("summary-title-hint"),
+         ))),
++        // The column events are grouped and colored by: each of its choices paints the events that
++        // carry it (see getCalendarColumns in CalendarWrapper.ts).
++        cssLabel(t("Grouping (optional)")),
++        cssRow(select(groupVal, groupOptions, { defaultLabel: t("None") }), testId("grouping")),
++        cssRow(cssHint(t("A choice column. Each choice colors the events it is set on."))),
+         dom.maybe(mixedTypeError, msg => cssError(msg, testId("error"))),
+       ),
+     };
+   }, { noClickAway: true });
+ }
+ 
+-// Date-only events are all-day, so day/week views are meaningless; default to month. Timed
+-// events default to week.
+-function perspectiveFor(mode: DateMode): "month" | "week" {
+-  return mode === "date" ? "month" : "week";
++// Writes one slot of the mapping, dropping the key when the slot is unset: an absent key means
++// "not mapped", while a null would be read as a mapping to nothing.
++function setSlot(mapping: WidgetColumnMapping, key: keyof WidgetColumnMapping, colRef: number | null) {
++  if (colRef) {
++    mapping[key] = colRef;
++  } else {
++    delete mapping[key];
++  }
++}
++
++// Timed events get the week view, where the hour grid means something; events that last whole days
++// get the month view, where a day is a box and a box is what an all-day event needs.
++function perspectiveFor(hasTime: boolean | null): "month" | "week" {
++  return hasTime ? "week" : "month";
+ }
+ 
+ // True when a slot value points at a real, existing column (a positive rowId), as opposed to
+@@ -207,6 +299,13 @@ const cssHelpText = styled("div", `
+   margin-bottom: 16px;
+ `);
+ 
++// A quiet line under a slot, saying what it is for. Smaller and lighter than a label, since it
++// explains rather than names.
++const cssHint = styled("div", `
++  color: ${theme.lightText};
++  font-size: ${vars.xsmallFontSize};
++`);
++
+ const cssError = styled("div", `
+   color: ${theme.errorText};
+   margin-top: 8px;
+diff --git a/app/client/ui/ColumnFilterCalendarView.ts b/app/client/ui/ColumnFilterCalendarView.ts
+index 8066980bb..3c2d02ff7 100644
+--- a/app/client/ui/ColumnFilterCalendarView.ts
++++ b/app/client/ui/ColumnFilterCalendarView.ts
+@@ -1,10 +1,12 @@
+ import { ColumnFilter } from "app/client/models/ColumnFilter";
+ import { IColumnFilterViewType } from "app/client/ui/ColumnFilterMenu";
++import { JalaliDatePicker } from "app/client/ui/JalaliDatePicker";
+ import { updateRelativeDate } from "app/client/ui/RelativeDatesOptions";
+ import { textButton } from "app/client/ui2018/buttons";
+ import { testId } from "app/client/ui2018/cssVars";
+ import { IRelativeDateSpec, isRelativeBound } from "app/common/FilterState";
+ import getCurrentTime from "app/common/getCurrentTime";
++import { gregorianToJalali, jalaliToUtcSeconds } from "app/common/jalali";
+ 
+ import { Disposable, dom, Observable, styled } from "grainjs";
+ import moment from "moment-timezone";
+@@ -17,6 +19,7 @@ export class ColumnFilterCalendarView extends Disposable {
+     // Note the invariant: `selectedBoundObs.get() !== null` until this gets disposed.
+     selectedBoundObs: Observable<"min" | "max" | null>,
+     columnFilter: ColumnFilter,
++    jalali?: boolean,
+   }) {
+     super();
+     this._moveToSelected = this._moveToSelected.bind(this);
+@@ -29,6 +32,7 @@ export class ColumnFilterCalendarView extends Disposable {
+   public get selectedBoundObs() { return this._opts.selectedBoundObs; }
+ 
+   public buildDom() {
++    if (this._opts.jalali) { return this._buildJalali(); }
+     setTimeout(() => this._moveToSelected(), 0);
+     return cssContainer(
+       cssLinkRow(
+@@ -66,13 +70,58 @@ export class ColumnFilterCalendarView extends Disposable {
+     );
+   }
+ 
++  private _buildJalali() {
++    return cssContainer(
++      cssLinkRow(cssLink("← List view", dom.on("click", () => this.selectedBoundObs.set(null))),
++        testId("calendar-links")),
++      dom.domComputed((use) => {
++        const selected = use(this.selectedBoundObs);
++        use(this.columnFilter.min);
++        use(this.columnFilter.max);
++        const value = selected ? this.columnFilter.getBoundsValue(selected) : NaN;
++        const date = isFinite(value) ? new Date(value * 1000) : this._getCurrentTime();
++        const j = isFinite(value) ?
++          gregorianToJalali(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()) :
++          gregorianToJalali(date.getFullYear(), date.getMonth() + 1, date.getDate());
++        const picker = new JalaliDatePicker({ initial: j,
++          range: { min: this.columnFilter.getBoundsValue("min"), max: this.columnFilter.getBoundsValue("max") },
++          onClose: () => setTimeout(() => {
++            if (!this.isDisposed()) { this.selectedBoundObs.set(null); }
++          }, 0),
++          onPick: (picked) => {
++            const seconds = jalaliToUtcSeconds(picked.jy, picked.jm, picked.jd);
++            // Finish the picker's click handler before changing observables that dispose its DOM.
++            setTimeout(() => {
++              if (this.isDisposed()) { return; }
++              const { min, max } = this.columnFilter;
++              if (this.selectedBoundObs.get() === "min") {
++                min.set(this._updateBoundValue(min.get(), seconds));
++                if (this.columnFilter.getBoundsValue("max") < seconds) { max.set(seconds); }
++              } else {
++                max.set(this._updateBoundValue(max.get(), seconds));
++                if (this.columnFilter.getBoundsValue("min") > seconds) { min.set(seconds); }
++              }
++            }, 0);
++          } });
++        const element = picker.getDom();
++        element.style.position = "relative";
++        element.style.top = "auto";
++        element.style.insetInlineStart = "auto";
++        dom.update(element, dom.autoDispose(picker));
++        return element;
++      }),
++    );
++  }
++
+   private _setRange() {
++    if (this._opts.jalali || !this._$el) { return; }
+     this._$el.datepicker("setRange", this._getRange());
+     this._moveToSelected();
+   }
+ 
+   // Move calendar to the selected bound's current date.
+   private _moveToSelected() {
++    if (this._opts.jalali || !this._$el) { return; }
+     const minMax = this._opts.selectedBoundObs.get();
+     let dateValue = this._getCurrentTime();
+ 
 diff --git a/app/client/ui/ColumnFilterMenu.ts b/app/client/ui/ColumnFilterMenu.ts
-index 7892424aa..8dc13af43 100644
+index 7892424aa..0563c6357 100644
 --- a/app/client/ui/ColumnFilterMenu.ts
 +++ b/app/client/ui/ColumnFilterMenu.ts
 @@ -10,6 +10,7 @@ import { FocusLayer } from "app/client/lib/FocusLayer";
@@ -1233,7 +2043,7 @@ index 7892424aa..8dc13af43 100644
  import { ColumnFilter, NEW_FILTER_JSON } from "app/client/models/ColumnFilter";
  import { ColumnFilterMenuModel, IFilterCount } from "app/client/models/ColumnFilterMenuModel";
  import { ColumnRec, ViewFieldRec } from "app/client/models/DocModel";
-@@ -34,7 +35,9 @@ import { ChoiceOptions } from "app/client/widgets/ChoiceTextBox";
+@@ -34,7 +35,10 @@ import { ChoiceOptions } from "app/client/widgets/ChoiceTextBox";
  import { choiceToken } from "app/client/widgets/ChoiceToken";
  import { CellValue } from "app/common/DocActions";
  import { IRelativeDateSpec, isEquivalentFilter, isRelativeBound } from "app/common/FilterState";
@@ -1241,10 +2051,11 @@ index 7892424aa..8dc13af43 100644
 +import {
 +  extractTypeFromColType, isDateLikeType, isList, isNumberType, isRefListType, isTimeType,
 +} from "app/common/gristTypes";
++import { shouldUseJalali } from "app/common/jalali";
  import { formatRelBounds } from "app/common/RelativeDates";
  import { createFormatter } from "app/common/ValueFormatter";
  import { UIRowId } from "app/plugin/GristAPI";
-@@ -49,7 +52,7 @@ import noop from "lodash/noop";
+@@ -49,7 +53,7 @@ import noop from "lodash/noop";
  import partition from "lodash/partition";
  import some from "lodash/some";
  import tail from "lodash/tail";
@@ -1253,7 +2064,15 @@ index 7892424aa..8dc13af43 100644
  
  const t = makeT("ColumnFilterMenu");
  
-@@ -74,7 +77,7 @@ export type IColumnFilterViewType = "listView" | "calendarView";
+@@ -59,6 +63,7 @@ export interface IFilterMenuOptions {
+   rangeInputOptions?: IRangeInputOptions;
+   showAllFiltersButton?: boolean;
+   showPinButton?: boolean;
++  jalali?: boolean;
+   doCancel(): void;
+   doSave(): void;
+   renderValue(key: CellValue, value: IFilterCount): DomElementArg;
+@@ -74,7 +79,7 @@ export type IColumnFilterViewType = "listView" | "calendarView";
  /**
   * Returns the DOM content for the column filter menu.
   *
@@ -1262,7 +2081,7 @@ index 7892424aa..8dc13af43 100644
   */
  export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptions): HTMLElement {
    const { model, doCancel, doSave, onClose, renderValue, valueParser, showAllFiltersButton,
-@@ -98,7 +101,8 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
+@@ -98,8 +103,10 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
  
    const isAboveLimitObs = Computed.create(owner, use => use(model.valuesBeyondLimit).length > 0);
    const isSearchingObs = Computed.create(owner, use => Boolean(use(searchValueObs)));
@@ -1270,9 +2089,60 @@ index 7892424aa..8dc13af43 100644
 +  const showRangeFilter = isNumberType(columnFilter.columnType) || isDateLikeType(columnFilter.columnType) ||
 +    isTimeType(columnFilter.columnType);
    const isDateFilter = isDateLikeType(columnFilter.columnType);
++  const jalali = isDateFilter && Boolean(opts.jalali);
    const selectedBoundObs = Observable.create<"min" | "max" | null>(owner, null);
    const viewTypeObs = Computed.create<IColumnFilterViewType>(owner,
-@@ -660,7 +664,7 @@ export interface ICreateFilterMenuParams extends IColumnFilterMenuOptions {
+     use => isDateFilter && use(selectedBoundObs) ? "calendarView" : "listView",
+@@ -148,7 +155,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
+       cssRangeContainer(
+         rangeInput(
+           columnFilter.min, {
+-            isDateFilter,
++            isDateFilter, jalali,
+             placeholder: isDateFilter ? t("Start") : t("Min"),
+             valueParser,
+             valueFormatter,
+@@ -161,7 +168,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
+         ),
+         rangeInput(
+           columnFilter.max, {
+-            isDateFilter,
++            isDateFilter, jalali,
+             placeholder: isDateFilter ? t("End") : t("Max"),
+             valueParser,
+             valueFormatter,
+@@ -176,9 +183,10 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
+       // presets links
+       dom.maybe(isDateFilter, () => {
+         function action(option: IDateRangeOption) {
+-          const { min, max } = option;
+-          columnFilter.min.set(min);
+-          columnFilter.max.set(max);
++          const mark = (periods: IRelativeDateSpec) => jalali ?
++            periods.map(p => ({ ...p, calendar: "jalali" as const })) : periods;
++          columnFilter.min.set(mark(option.min));
++          columnFilter.max.set(mark(option.max));
+           // open the calendar view
+           selectedBoundObs.set("min");
+         }
+@@ -207,7 +215,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
+ 
+     dom.domComputed(viewTypeObs, viewType => viewType === "listView" ? ListView() :
+       dom.create(ColumnFilterCalendarView, {
+-        viewTypeObs, selectedBoundObs, columnFilter,
++        viewTypeObs, selectedBoundObs, columnFilter, jalali,
+       })),
+     Footer(),
+ 
+@@ -406,6 +414,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
+ 
+ export interface IRangeInputOptions {
+   isDateFilter: boolean;
++  jalali?: boolean;
+   placeholder: string;
+   isSelected: Observable<boolean>;
+   viewTypeObs: Observable<IColumnFilterViewType>;
+@@ -660,7 +669,7 @@ export interface ICreateFilterMenuParams extends IColumnFilterMenuOptions {
  }
  
  /**
@@ -1281,7 +2151,7 @@ index 7892424aa..8dc13af43 100644
   */
  export function createFilterMenu(params: ICreateFilterMenuParams) {
    const {
-@@ -696,7 +700,7 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
+@@ -696,7 +705,7 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
    // 0.499 and press enter, the input now shows 50% and there's no way to know what is the actual
    // underlying value. Maybe worse, both 0.499 and 0.495 format to 50% but they can have different
    // effects depending on data. Hence as of writing better to keep it only for Date.
@@ -1290,7 +2160,16 @@ index 7892424aa..8dc13af43 100644
      (val: any) => colFormatter.formatAny(val) : undefined;
  
    function getFilterFunc(col: ViewFieldRec | ColumnRec, colFilter: ColumnFilterFunc | null) {
-@@ -940,7 +944,7 @@ export function attachColumnFilterMenu(
+@@ -726,6 +735,8 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
+   return columnFilterMenu(openCtl, {
+     model,
+     valueCounts,
++    jalali: shouldUseJalali(
++      fieldOrColumn.origCol.peek().widgetOptionsJson.peek()?.jalali, colFormatter.docSettings.locale),
+     onClose: () => { openCtl.close(); onClose(); },
+     doSave: () => {
+       const spec = columnFilter.makeFilterJson();
+@@ -940,7 +951,7 @@ export function attachColumnFilterMenu(
    return (elem) => {
      const instance = filterInfo.viewSection.viewInstance();
      if (instance?.createFilterMenu) { // Should be set if using BaseView
@@ -1299,6 +2178,37 @@ index 7892424aa..8dc13af43 100644
          ctl, filterInfo, filterMenuOptions), popupOptionsWithDefaults);
      }
    };
+diff --git a/app/client/ui/ColumnFilterMenuUtils.ts b/app/client/ui/ColumnFilterMenuUtils.ts
+index d6e145fe5..3ea1aa997 100644
+--- a/app/client/ui/ColumnFilterMenuUtils.ts
++++ b/app/client/ui/ColumnFilterMenuUtils.ts
+@@ -17,7 +17,7 @@ export interface IOptionsDropdownOpt {
+ export function relativeDatesControl(
+   reference: HTMLElement,
+   obs: Observable<IRangeBoundType>,
+-  opt: { valueFormatter(val: any): string } & IPopupOptions): PopupControl {
++  opt: { jalali?: boolean; valueFormatter(val: any): string } & IPopupOptions): PopupControl {
+   const popupCtl = popupControl(
+     reference,
+     ctl => RelativeDatesMenu.create(null, ctl, obs, opt).content,
+@@ -36,7 +36,7 @@ class RelativeDatesMenu extends Disposable {
+   private _items: Observable<IOptionFull<IRangeBoundType>[]> = Observable.create(this, []);
+   constructor(ctl: IOpenController,
+     private _obs: Observable<IRangeBoundType>,
+-    private _opt: { valueFormatter(val: any): string }) {
++    private _opt: { jalali?: boolean; valueFormatter(val: any): string }) {
+     super();
+     this._dropdownList = (SimpleList<IRangeBoundType>).create(this, ctl, this._items, this._action.bind(this));
+     this._dropdownList.listenKeys(ctl.getTriggerElem() as HTMLElement);
+@@ -46,7 +46,7 @@ class RelativeDatesMenu extends Disposable {
+   }
+ 
+   private _getOptions() {
+-    const newItems = relativeDatesOptions(this._obs.get(), this._opt.valueFormatter);
++    const newItems = relativeDatesOptions(this._obs.get(), this._opt.valueFormatter, this._opt.jalali);
+     return newItems.map(item => ({ label: item.label, value: item.spec }));
+   }
+ 
 diff --git a/app/client/ui/ColumnTitle.ts b/app/client/ui/ColumnTitle.ts
 index e50910a96..2cc550f7c 100644
 --- a/app/client/ui/ColumnTitle.ts
@@ -1329,6 +2239,38 @@ index e50910a96..2cc550f7c 100644
        placement: "bottom-start",
        trigger: [trigger],
        attach: "body",
+diff --git a/app/client/ui/FormAPI.ts b/app/client/ui/FormAPI.ts
+index fd71482e8..47b38fba1 100644
+--- a/app/client/ui/FormAPI.ts
++++ b/app/client/ui/FormAPI.ts
+@@ -15,6 +15,7 @@ export interface Form {
+   formLayoutSpec: string;
+   formTitle: string;
+   formTableId: string;
++  docLocale?: string;
+ }
+ 
+ /**
+@@ -42,6 +43,7 @@ export interface FormField {
+ }
+ 
+ export interface FormFieldOptions {
++  jalali?: boolean;
+   /** Choices for a Choice or Choice List field. */
+   choices?: string[];
+   /** Text or Any field format. Defaults to `"singleline"`. */
+diff --git a/app/client/ui/FormPage.ts b/app/client/ui/FormPage.ts
+index 3b2814d70..eed37d06e 100644
+--- a/app/client/ui/FormPage.ts
++++ b/app/client/ui/FormPage.ts
+@@ -71,6 +71,7 @@ export class FormPage extends Disposable {
+ 
+       const formRenderer = FormRenderer.new(rootLayoutNode, {
+         fields: form.formFieldsById,
++        docLocale: form.docLocale,
+         rootLayoutNode,
+         disabled: this._model.submitting,
+         error: this._error,
 diff --git a/app/client/ui/GridViewMenus.ts b/app/client/ui/GridViewMenus.ts
 index dc4830168..ad03e4d43 100644
 --- a/app/client/ui/GridViewMenus.ts
@@ -1349,6 +2291,748 @@ index dc4830168..ad03e4d43 100644
      "Choice",
      "ChoiceList",
      `Ref:${tableId}`,
+diff --git a/app/client/ui/GridViewMenusDateHelpers.ts b/app/client/ui/GridViewMenusDateHelpers.ts
+index ac0756d91..f5e26cb12 100644
+--- a/app/client/ui/GridViewMenusDateHelpers.ts
++++ b/app/client/ui/GridViewMenusDateHelpers.ts
+@@ -12,6 +12,17 @@ import {
+ } from "app/client/ui2018/menus";
+ import { RecalcWhen } from "app/common/gristTypes";
+ import { removePrefix } from "app/common/gutil";
++import {
++  formatJalaliMoment,
++  gregorianToJalali,
++  JalaliDate,
++  jalaliFormatOptions,
++  jalaliMonthLength,
++  jalaliToUnixDays,
++  jalaliWeekdayIndex,
++  shouldUseJalali,
++  unixDaysToJalali,
++} from "app/common/jalali";
+ import { tokens } from "app/common/ThemePrefs";
+ 
+ import { dom, styled } from "grainjs";
+@@ -20,8 +31,9 @@ import * as weasel from "popweasel";
+ 
+ const t = makeT("GridViewMenusDateHelpers");
+ 
+-// Formula constants - uses $Column as placeholder for column ID
+-const FORMULAS = {
++// Formula constants - uses $Column as placeholder for column ID. Exported for the tests, which
++// check the Jalali counterparts below against these keys.
++export const FORMULAS = {
+   // Year formulas
+   YEAR: "YEAR($Column) if $Column else None",
+ 
+@@ -41,10 +53,11 @@ const FORMULAS = {
+ 
+   // Week formulas
+ 
+-  // Week 1
+-  WEEK_DEFAULT: '"Week {}".format(WEEKNUM($Column)) if $Column else None',
++  // Week 1. WEEKNUM() wants a date: handed the datetime of a DateTime column it raises TypeError,
++  // so normalize first. DTIME(...).date() leaves a Date column exactly as it was.
++  WEEK_DEFAULT: '"Week {}".format(WEEKNUM(DTIME($Column).date())) if $Column else None',
+   // 2024-W01
+-  WEEK_SORTABLE: '"{}-W{:02d}".format(YEAR($Column), WEEKNUM($Column)) if $Column else None',
++  WEEK_SORTABLE: '"{}-W{:02d}".format(YEAR($Column), WEEKNUM(DTIME($Column).date())) if $Column else None',
+ 
+   // Day formulas
+   DAY_OF_MONTH: "DAY($Column) if $Column else None",
+@@ -59,15 +72,20 @@ const FORMULAS = {
+   START_OF_MONTH: "DATE(YEAR($Column), MONTH($Column), 1) if $Column else None",
+   START_OF_WEEK: "DATEADD($Column, days=-WEEKDAY($Column, 3)) if $Column else None",
+   START_OF_DAY: "DATE(YEAR($Column), MONTH($Column), DAY($Column)) if $Column else None",
+-  START_OF_HOUR: "$Column.replace(minute=0, second=0, microsecond=0) if $Column else None",
++  // DTIME() here and in the two END_OF_* formulas below: a Date column holds a datetime.date, which
++  // has no hour/minute to .replace(), so the bare call raised TypeError.
++  START_OF_HOUR: "DTIME($Column).replace(minute=0, second=0, microsecond=0) if $Column else None",
+ 
+   // Boundary formulas - End of
+   END_OF_YEAR: "DATE(YEAR($Column), 12, 31) if $Column else None",
+   END_OF_QUARTER: "EOMONTH(DATE(YEAR($Column), ((MONTH($Column)-1)//3)*3 + 3, 1), 0) if $Column else None",
+   END_OF_MONTH: "EOMONTH($Column, 0) if $Column else None",
+   END_OF_WEEK: "DATEADD($Column, days=7-WEEKDAY($Column, 3)-1) if $Column else None",
+-  END_OF_DAY: "DATETIME(YEAR($Column), MONTH($Column), DAY($Column), 23, 59, 59) if $Column else None",
+-  END_OF_HOUR: "$Column.replace(minute=59, second=59, microsecond=999999) if $Column else None",
++  // The last instant of the same day. Upstream called DATETIME(), which the formula engine does not
++  // define, so the column always showed a NameError; DTIME() keeps the document timezone, which a
++  // datetime.combine() rewrite would have silently dropped (it produced naive, i.e. UTC, instants).
++  END_OF_DAY: "DTIME($Column).replace(hour=23, minute=59, second=59, microsecond=999999) if $Column else None",
++  END_OF_HOUR: "DTIME($Column).replace(minute=59, second=59, microsecond=999999) if $Column else None",
+ 
+   // Time formulas
+   HOUR_24: '$Column.strftime("%H") if $Column else None',
+@@ -91,6 +109,232 @@ const FORMULAS = {
+   IS_WEEKEND: "WEEKDAY($Column, 2) >= 6 if $Column else None",
+ } as const;
+ 
++/** The name of one of the helpers above; a menu item asks for its formula by this key. */
++type FormulaKey = keyof typeof FORMULAS;
++
++// ---------------------------------------------------------------------------
++// Jalali counterparts
++// ---------------------------------------------------------------------------
++//
++// A Date column in a Persian document is read in the Jalali (هجری شمسی) calendar: the grid shows
++// بهمن ۱۴۰۴ and the editor picks Jalali dates, so a helper column built from it has to count the
++// same way. The formulas below are the counterparts of the ones above, written with the J*
++// functions of sandbox/grist/functions/jalali.py, which take years, quarters, months and weeks on
++// the Jalali scale and name months and weekdays in Persian.
++//
++// Only what really differs gets an entry here. A day, an hour and a minute are the same length in
++// both calendars, so "start of day", "end of hour" and "minute" keep the formula above; and "full
++// date" keeps it too, because its value is one and the same date however it is written down -- what
++// changes is how the column shows it, which is the display layer's business.
++
++export const JALALI_FORMULAS: { [key in FormulaKey]?: string } = {
++  // Year, month and quarter, counted from Nowruz.
++  YEAR: "JYEAR($Column) if $Column else None",
++  MONTH_FULL_WITH_YEAR: 'JMONTHNAME($Column) + " " + str(JYEAR($Column)) if $Column else None',
++  MONTH_SORTABLE: '"{}-{:02d}".format(JYEAR($Column), JMONTH($Column)) if $Column else None',
++  MONTH_SHORT_WITH_YEAR: 'JMONTHNAME($Column, True) + " " + str(JYEAR($Column)) if $Column else None',
++  MONTH_NAME_ONLY: "JMONTHNAME($Column) if $Column else None",
++  MONTH_NUMBER_ONLY: "JMONTH($Column) if $Column else None",
++  QUARTER_DEFAULT: '"Q{}".format(JQUARTER($Column)) + " " + str(JYEAR($Column)) if $Column else None',
++  QUARTER_SORTABLE: '"{}-Q{}".format(JYEAR($Column), JQUARTER($Column)) if $Column else None',
++
++  // Weeks are counted from Saturday, and the week holding 1 Farvardin is week 1.
++  WEEK_DEFAULT: '"هفته {}".format(JWEEKNUM($Column)) if $Column else None',
++  WEEK_SORTABLE: '"{}-W{:02d}".format(JYEAR($Column), JWEEKNUM($Column)) if $Column else None',
++
++  // Days, and the weekday names a Persian reader expects.
++  DAY_OF_MONTH: "JDAY($Column) if $Column else None",
++  DAY_OF_WEEK_FULL: "JWEEKDAYNAME($Column) if $Column else None",
++  DAY_OF_WEEK_ABBREVIATED: "JWEEKDAYNAME($Column, True) if $Column else None",
++  DAY_OF_WEEK_NUMERIC: "JWEEKDAY($Column) if $Column else None",
++  // The weekend is Thursday and Friday, which JWEEKDAY numbers 6 and 7 out of شنبه = 1.
++  IS_WEEKEND: "JWEEKDAY($Column) >= 6 if $Column else None",
++
++  // Boundaries of the Jalali year, quarter, month and week.
++  START_OF_YEAR: "JSTARTOFYEAR($Column) if $Column else None",
++  START_OF_QUARTER: "JSTARTOFQUARTER($Column) if $Column else None",
++  START_OF_MONTH: "JSTARTOFMONTH($Column) if $Column else None",
++  START_OF_WEEK: "JSTARTOFWEEK($Column) if $Column else None",
++  END_OF_YEAR: "JENDOFYEAR($Column) if $Column else None",
++  END_OF_QUARTER: "JENDOFQUARTER($Column) if $Column else None",
++  END_OF_MONTH: "JENDOFMONTH($Column) if $Column else None",
++  END_OF_WEEK: "JENDOFWEEK($Column) if $Column else None",
++
++  // Months and years are of different lengths in the two calendars, so counting them differs too.
++  // Days are not, and "days until" stays the formula above.
++  MONTHS_UNTIL: 'JDATEDIF(TODAY(), $Column, "M") if $Column else None',
++  MONTHS_SINCE: 'JDATEDIF($Column, TODAY(), "M") if $Column else None',
++  YEARS_UNTIL: 'JDATEDIF(TODAY(), $Column, "Y") if $Column else None',
++  YEARS_SINCE: 'JDATEDIF($Column, TODAY(), "Y") if $Column else None',
++
++  // The clock is shared by both calendars; only the words around it are Persian, matching the way a
++  // Jalali DateTime column already reads its time (ق.ظ and ب.ظ for am and pm).
++  HOUR_12: '("{} {}".format((HOUR($Column) + 11) % 12 + 1, "ب.ظ" if HOUR($Column) >= 12 else "ق.ظ"))' +
++    " if $Column else None",
++  AM_PM: '"ب.ظ" if HOUR($Column) >= 12 else "ق.ظ"',
++  TIME_BUCKET: "if not $Column:\n  return None\n" +
++    "hour = HOUR($Column)\n" +
++    'if hour < 12:\n  return "صبح"\n' +
++    'if hour < 18:\n  return "بعدازظهر"\n' +
++    'return "عصر"',
++};
++
++// What each of those formulas will produce for the date the menu previews, written exactly the way
++// the formula writes it: the example is the promise the menu makes about the column it creates.
++// Digits stay ASCII here because that is what a formula returns -- the Persian digits a Jalali date
++// column shows are added by the display layer, not stored in the value. An entry that returns null
++// (a date outside the range the Jalali tables cover) leaves the Gregorian example in place.
++
++export const JALALI_EXAMPLES: { [key in FormulaKey]?: (date: moment.Moment) => string | null } = {
++  YEAR: date => jalaliRender(date, "YYYY"),
++  MONTH_FULL_WITH_YEAR: date => jalaliRender(date, "MMMM YYYY"),
++  MONTH_SORTABLE: date => jalaliRender(date, "YYYY-MM"),
++  MONTH_SHORT_WITH_YEAR: date => jalaliRender(date, "MMM YYYY"),
++  MONTH_NAME_ONLY: date => jalaliRender(date, "MMMM"),
++  MONTH_NUMBER_ONLY: date => withJalaliParts(date, p => String(p.jm)),
++  QUARTER_DEFAULT: date => withJalaliParts(date, p => `Q${p.quarter} ${p.jy}`),
++  QUARTER_SORTABLE: date => withJalaliParts(date, p => `${p.jy}-Q${p.quarter}`),
++  WEEK_DEFAULT: date => withJalaliParts(date, p => `هفته ${jalaliWeekNum(p)}`),
++  WEEK_SORTABLE: date => withJalaliParts(date, p => `${p.jy}-W${pad2(jalaliWeekNum(p))}`),
++  DAY_OF_MONTH: date => withJalaliParts(date, p => String(p.jd)),
++  FULL_DATE: date => jalaliRender(date, "YYYY-MM-DD"),
++  DAY_OF_WEEK_FULL: date => jalaliRender(date, "dddd"),
++  DAY_OF_WEEK_ABBREVIATED: date => jalaliRender(date, "ddd"),
++  DAY_OF_WEEK_NUMERIC: date => withJalaliParts(date, p => String(p.weekday + 1)),
++  IS_WEEKEND: date => withJalaliParts(date, p => p.weekday >= 5 ? "Yes" : "No"),
++
++  START_OF_YEAR: date => jalaliBoundaryExample(date, "year", false, "YYYY-MM-DD"),
++  START_OF_QUARTER: date => jalaliBoundaryExample(date, "quarter", false, "YYYY-MM-DD"),
++  START_OF_MONTH: date => jalaliBoundaryExample(date, "month", false, "YYYY-MM-DD"),
++  START_OF_WEEK: date => jalaliBoundaryExample(date, "week", false, "YYYY-MM-DD"),
++  END_OF_YEAR: date => jalaliBoundaryExample(date, "year", true, "YYYY-MM-DD"),
++  END_OF_QUARTER: date => jalaliBoundaryExample(date, "quarter", true, "YYYY-MM-DD"),
++  END_OF_MONTH: date => jalaliBoundaryExample(date, "month", true, "YYYY-MM-DD"),
++  END_OF_WEEK: date => jalaliBoundaryExample(date, "week", true, "YYYY-MM-DD"),
++
++  // Midnight and the top of the hour fall where they always do; only their rendering changes.
++  START_OF_DAY: date => jalaliRender(date.clone().startOf("day"), "YYYY-MM-DD HH:mm:ss"),
++  END_OF_DAY: date => jalaliRender(date.clone().endOf("day"), "YYYY-MM-DD HH:mm:ss"),
++  START_OF_HOUR: date => jalaliRender(date.clone().startOf("hour"), "YYYY-MM-DD HH:mm:ss"),
++  END_OF_HOUR: date => jalaliRender(date.clone().endOf("hour"), "YYYY-MM-DD HH:mm:ss"),
++
++  MONTHS_SINCE: date => withJalaliDiff(date, moment(), "M"),
++  MONTHS_UNTIL: date => withJalaliDiff(moment(), date, "M"),
++  YEARS_SINCE: date => withJalaliDiff(date, moment(), "Y"),
++  YEARS_UNTIL: date => withJalaliDiff(moment(), date, "Y"),
++
++  HOUR_12: (date) => {
++    const hour = date.hour();
++    return `${(hour + 11) % 12 + 1} ${hour >= 12 ? "ب.ظ" : "ق.ظ"}`;
++  },
++  AM_PM: date => date.hour() >= 12 ? "ب.ظ" : "ق.ظ",
++  TIME_BUCKET: (date) => {
++    const hour = date.hour();
++    return hour < 12 ? "صبح" : hour < 18 ? "بعدازظهر" : "عصر";
++  },
++};
++
++/** A date taken apart on the Jalali scale, with the two derived numbers the previews need. */
++interface JalaliParts {
++  jy: number;
++  jm: number;
++  jd: number;
++  /** Weekday counted from Saturday: 0 = شنبه ... 6 = جمعه. */
++  weekday: number;
++  /** Quarter of the Jalali year, 1 to 4. */
++  quarter: number;
++}
++
++type JalaliBoundaryUnit = "year" | "quarter" | "month" | "week";
++
++function pad2(n: number): string { return n < 10 ? `0${n}` : String(n); }
++
++/** The Jalali parts of a moment, or null for a date the Jalali tables cannot represent. */
++function jalaliPartsOf(date: moment.Moment): JalaliParts | null {
++  try {
++    const j = gregorianToJalali(date.year(), date.month() + 1, date.date());
++    return { ...j, weekday: jalaliWeekdayIndex(j.jy, j.jm, j.jd), quarter: Math.floor((j.jm - 1) / 3) + 1 };
++  } catch (err) {
++    return null;
++  }
++}
++
++/** Runs `render` on the Jalali parts of a date, or answers null if it has none. */
++function withJalaliParts(date: moment.Moment, render: (parts: JalaliParts) => string): string | null {
++  const parts = jalaliPartsOf(date);
++  return parts ? render(parts) : null;
++}
++
++/**
++ * Renders a moment as a Jalali date, keeping the time tokens to moment. ASCII digits, so that the
++ * preview shows the characters the formula will store.
++ */
++function jalaliRender(date: moment.Moment, format: string): string | null {
++  return formatJalaliMoment(date, format, jalaliFormatOptions({ digits: "latin" }));
++}
++
++/**
++ * The week of the Jalali year, counted as JWEEKNUM() in the sandbox counts it: weeks start on
++ * Saturday, and the week holding 1 Farvardin is week 1.
++ */
++function jalaliWeekNum(parts: JalaliParts): number {
++  const dayOfYear = jalaliToUnixDays(parts.jy, parts.jm, parts.jd) - jalaliToUnixDays(parts.jy, 1, 1) + 1;
++  const firstWeekday = jalaliWeekdayIndex(parts.jy, 1, 1);
++  return Math.floor((dayOfYear + firstWeekday - 1) / 7) + 1;
++}
++
++/**
++ * The Jalali date that opens or closes the given unit around `parts`: JSTARTOFMONTH() and friends
++ * land on it, and the preview below renders it.
++ */
++function jalaliBoundary(parts: JalaliParts, unit: JalaliBoundaryUnit, end: boolean): JalaliDate {
++  const { jy, jm, jd, weekday } = parts;
++  switch (unit) {
++    case "year": return end ? { jy, jm: 12, jd: jalaliMonthLength(jy, 12) } : { jy, jm: 1, jd: 1 };
++    case "quarter": {
++      const firstMonth = Math.floor((jm - 1) / 3) * 3 + 1;
++      const lastMonth = firstMonth + 2;
++      return end ? { jy, jm: lastMonth, jd: jalaliMonthLength(jy, lastMonth) } : { jy, jm: firstMonth, jd: 1 };
++    }
++    case "month": return end ? { jy, jm, jd: jalaliMonthLength(jy, jm) } : { jy, jm, jd: 1 };
++    default: {    // "week": the Saturday that opens it, or the Friday that closes it.
++      const j = unixDaysToJalali(jalaliToUnixDays(jy, jm, jd) + (end ? 6 - weekday : -weekday));
++      return { jy: j.jy, jm: j.jm, jd: j.jd };
++    }
++  }
++}
++
++/**
++ * The preview of a boundary helper: the Jalali date the formula will land on, rendered as the
++ * column will show it. The moment keeps the timezone of the date being previewed, so a DateTime
++ * column previews in its own zone just as the Gregorian example does.
++ */
++function jalaliBoundaryExample(
++  date: moment.Moment, unit: JalaliBoundaryUnit, end: boolean, format: string,
++): string | null {
++  const parts = jalaliPartsOf(date);
++  if (!parts) { return null; }
++  const boundary = jalaliBoundary(parts, unit, end);
++  const days = jalaliToUnixDays(boundary.jy, boundary.jm, boundary.jd) -
++    jalaliToUnixDays(parts.jy, parts.jm, parts.jd);
++  return jalaliRender(date.clone().startOf("day").add(days, "days"), format);
++}
++
++/**
++ * Whole Jalali months or years between two dates, counted as JDATEDIF() in the sandbox counts them,
++ * so that the preview of "months since" agrees with the column it creates.
++ */
++function withJalaliDiff(from: moment.Moment, to: moment.Moment, unit: "M" | "Y"): string | null {
++  const a = jalaliPartsOf(from);
++  const b = jalaliPartsOf(to);
++  if (!a || !b) { return null; }
++  if (unit === "M") {
++    return String((b.jy - a.jy) * 12 + (b.jm - a.jm) - (a.jd <= b.jd ? 0 : 1));
++  }
++  const reached = a.jm < b.jm || (a.jm === b.jm && a.jd <= b.jd);
++  return String((b.jy - a.jy) - (reached ? 0 : 1));
++}
++
+ // Menu configuration, later on the menu is built out of it.
+ const CONFIGURATION: Record<string, Section> = {
+   quickPicks: {
+@@ -100,28 +344,28 @@ const CONFIGURATION: Record<string, Section> = {
+         label: () => t("Year"),
+         example: (date: moment.Moment) => date.year().toString(),
+         columnLabel: (col: ColumnRec) => `${col.label()} ${t("Year")}`,
+-        formula: FORMULAS.YEAR,
++        formula: "YEAR",
+         type: "Int",
+       },
+       {
+         label: () => t("Month"),
+         example: (date: moment.Moment) => date.format("YYYY-MM"),
+         columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
+-        formula: FORMULAS.MONTH_SORTABLE,
++        formula: "MONTH_SORTABLE",
+         type: "Text",
+       },
+       {
+         label: () => t("Quarter"),
+         example: (date: moment.Moment) => `${date.year()}-Q${Math.floor((date.month() - 1) / 3) + 1}`,
+         columnLabel: (col: ColumnRec) => `${col.label()} ${t("Quarter")}`,
+-        formula: FORMULAS.QUARTER_SORTABLE,
++        formula: "QUARTER_SORTABLE",
+         type: "Text",
+       },
+       {
+         label: () => t("Day of week"),
+         example: (date: moment.Moment) => date.format("dddd"),
+         columnLabel: (col: ColumnRec) => `${col.label()} ${t("Day of week")}`,
+-        formula: FORMULAS.DAY_OF_WEEK_FULL,
++        formula: "DAY_OF_WEEK_FULL",
+         type: "Text",
+       },
+     ],
+@@ -133,7 +377,7 @@ const CONFIGURATION: Record<string, Section> = {
+         label: () => t("Year"),
+         example: (date: moment.Moment) => date.year().toString(),
+         columnLabel: (col: ColumnRec) => `${col.label()} ${t("Year")}`,
+-        formula: FORMULAS.YEAR,
++        formula: "YEAR",
+         type: "Int",
+       } as PlainItem,
+       {
+@@ -143,7 +387,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Default"),
+             example: (date: moment.Moment) => `Q${Math.floor((date.month() - 1) / 3) + 1} ${date.year()}`,
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Quarter")}`,
+-            formula: FORMULAS.QUARTER_DEFAULT,
++            formula: "QUARTER_DEFAULT",
+             type: "Text",
+             default: true,
+           },
+@@ -151,7 +395,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Sortable"),
+             example: (date: moment.Moment) => `${date.year()}-Q${Math.floor((date.month() - 1) / 3) + 1}`,
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Quarter")}`,
+-            formula: FORMULAS.QUARTER_SORTABLE,
++            formula: "QUARTER_SORTABLE",
+             type: "Text",
+           },
+         ],
+@@ -163,7 +407,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Full name with year"),
+             example: (date: moment.Moment) => date.format("MMMM YYYY"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
+-            formula: FORMULAS.MONTH_FULL_WITH_YEAR,
++            formula: "MONTH_FULL_WITH_YEAR",
+             default: true,
+             type: "Text",
+           },
+@@ -171,28 +415,28 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Sortable"),
+             example: (date: moment.Moment) => date.format("YYYY-MM"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
+-            formula: FORMULAS.MONTH_SORTABLE,
++            formula: "MONTH_SORTABLE",
+             type: "Text",
+           },
+           {
+             label: () => t("Short with year"),
+             example: (date: moment.Moment) => date.format("MMM YYYY"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
+-            formula: FORMULAS.MONTH_SHORT_WITH_YEAR,
++            formula: "MONTH_SHORT_WITH_YEAR",
+             type: "Text",
+           },
+           {
+             label: () => t("Name only"),
+             example: (date: moment.Moment) => date.format("MMMM"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
+-            formula: FORMULAS.MONTH_NAME_ONLY,
++            formula: "MONTH_NAME_ONLY",
+             type: "Text",
+           },
+           {
+             label: () => t("Number only"),
+             example: (date: moment.Moment) => date.format("MM"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Month")}`,
+-            formula: FORMULAS.MONTH_NUMBER_ONLY,
++            formula: "MONTH_NUMBER_ONLY",
+             type: "Int",
+           },
+         ],
+@@ -204,7 +448,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Default"),
+             example: (date: moment.Moment) => `Week ${date.isoWeek()}`,
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Week")}`,
+-            formula: FORMULAS.WEEK_DEFAULT,
++            formula: "WEEK_DEFAULT",
+             default: true,
+             type: "Text",
+           },
+@@ -212,7 +456,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Sortable"),
+             example: (date: moment.Moment) => `${date.format("YYYY")}-W${date.format("WW")}`,
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Week")}`,
+-            formula: FORMULAS.WEEK_SORTABLE,
++            formula: "WEEK_SORTABLE",
+             type: "Text",
+           },
+         ],
+@@ -224,21 +468,21 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Day of month"),
+             example: (date: moment.Moment) => date.format("DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Day of month`,
+-            formula: FORMULAS.DAY_OF_MONTH,
++            formula: "DAY_OF_MONTH",
+             type: "Int",
+           },
+           {
+             label: () => t("Full date"),
+             example: (date: moment.Moment) => date.format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Full date`,
+-            formula: FORMULAS.FULL_DATE,
++            formula: "FULL_DATE",
+             type: "Date",
+           },
+           {
+             label: () => t("Day of week (full)"),
+             example: (date: moment.Moment) => date.format("dddd"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Day of week")}`,
+-            formula: FORMULAS.DAY_OF_WEEK_FULL,
++            formula: "DAY_OF_WEEK_FULL",
+             type: "Text",
+             default: true,
+           },
+@@ -246,21 +490,21 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Day of week (abbrev)"),
+             example: (date: moment.Moment) => date.format("ddd"),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Day of week")}`,
+-            formula: FORMULAS.DAY_OF_WEEK_ABBREVIATED,
++            formula: "DAY_OF_WEEK_ABBREVIATED",
+             type: "Text",
+           },
+           {
+             label: () => t("Day of week (numeric)"),
+             example: (date: moment.Moment) => date.isoWeekday().toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} ${t("Day of week")}`,
+-            formula: FORMULAS.DAY_OF_WEEK_NUMERIC,
++            formula: "DAY_OF_WEEK_NUMERIC",
+             type: "Int",
+           },
+           {
+             label: () => t("Is weekend?"),
+             example: (date: moment.Moment) => date.day() === 0 || date.day() === 6 ? "Yes" : "No",
+             columnLabel: (col: ColumnRec) => `${col.label()} Is weekend?`,
+-            formula: FORMULAS.IS_WEEKEND,
++            formula: "IS_WEEKEND",
+             type: "Bool",
+           },
+         ],
+@@ -277,42 +521,42 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Year"),
+             example: (date: moment.Moment) => date.clone().startOf("year").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Start of Year`,
+-            formula: FORMULAS.START_OF_YEAR,
++            formula: "START_OF_YEAR",
+             type: "Date",
+           },
+           {
+             label: () => t("Quarter"),
+             example: (date: moment.Moment) => date.clone().startOf("quarter").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Start of Quarter`,
+-            formula: FORMULAS.START_OF_QUARTER,
++            formula: "START_OF_QUARTER",
+             type: "Date",
+           },
+           {
+             label: () => t("Month"),
+             example: (date: moment.Moment) => date.clone().startOf("month").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Start of Month`,
+-            formula: FORMULAS.START_OF_MONTH,
++            formula: "START_OF_MONTH",
+             type: "Date",
+           },
+           {
+             label: () => t("Week"),
+             example: (date: moment.Moment) => date.clone().startOf("isoWeek").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Start of Week`,
+-            formula: FORMULAS.START_OF_WEEK,
++            formula: "START_OF_WEEK",
+             type: "Date",
+           },
+           {
+             label: () => t("Day"),
+             example: (date: moment.Moment) => date.clone().startOf("day").format("YYYY-MM-DD HH:mm:ss"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Start of Day`,
+-            formula: FORMULAS.START_OF_DAY,
++            formula: "START_OF_DAY",
+             type: "DateTime",
+           },
+           {
+             label: () => t("Hour"),
+             example: (date: moment.Moment) => date.clone().startOf("hour").format("YYYY-MM-DD HH:mm:ss"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Start of Hour`,
+-            formula: FORMULAS.START_OF_HOUR,
++            formula: "START_OF_HOUR",
+             type: "DateTime",
+           },
+         ],
+@@ -324,42 +568,42 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Year"),
+             example: (date: moment.Moment) => date.clone().endOf("year").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} End of Year`,
+-            formula: FORMULAS.END_OF_YEAR,
++            formula: "END_OF_YEAR",
+             type: "Date",
+           },
+           {
+             label: () => t("Quarter"),
+             example: (date: moment.Moment) => date.clone().endOf("quarter").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} End of Quarter`,
+-            formula: FORMULAS.END_OF_QUARTER,
++            formula: "END_OF_QUARTER",
+             type: "Date",
+           },
+           {
+             label: () => t("Month"),
+             example: (date: moment.Moment) => date.clone().endOf("month").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} End of Month`,
+-            formula: FORMULAS.END_OF_MONTH,
++            formula: "END_OF_MONTH",
+             type: "Date",
+           },
+           {
+             label: () => t("Week"),
+             example: (date: moment.Moment) => date.clone().endOf("isoWeek").format("YYYY-MM-DD"),
+             columnLabel: (col: ColumnRec) => `${col.label()} End of Week`,
+-            formula: FORMULAS.END_OF_WEEK,
++            formula: "END_OF_WEEK",
+             type: "Date",
+           },
+           {
+             label: () => t("Day"),
+             example: (date: moment.Moment) => date.clone().endOf("day").format("YYYY-MM-DD HH:mm:ss"),
+             columnLabel: (col: ColumnRec) => `${col.label()} End of Day`,
+-            formula: FORMULAS.END_OF_DAY,
++            formula: "END_OF_DAY",
+             type: "DateTime",
+           },
+           {
+             label: () => t("Hour"),
+             example: (date: moment.Moment) => date.clone().endOf("hour").format("YYYY-MM-DD HH:mm:ss"),
+             columnLabel: (col: ColumnRec) => `${col.label()} End of Hour`,
+-            formula: FORMULAS.END_OF_HOUR,
++            formula: "END_OF_HOUR",
+             type: "DateTime",
+           },
+         ],
+@@ -371,42 +615,42 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("Days since"),
+             example: (date: moment.Moment) => moment().diff(date, "days").toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} Days since`,
+-            formula: FORMULAS.DAYS_SINCE,
++            formula: "DAYS_SINCE",
+             type: "Int",
+           },
+           {
+             label: () => t("Days until"),
+             example: (date: moment.Moment) => moment(date).diff(moment(), "days").toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} Days until`,
+-            formula: FORMULAS.DAYS_UNTIL,
++            formula: "DAYS_UNTIL",
+             type: "Int",
+           },
+           {
+             label: () => t("Months since"),
+             example: (date: moment.Moment) => moment().diff(date, "months").toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} Months since`,
+-            formula: FORMULAS.MONTHS_SINCE,
++            formula: "MONTHS_SINCE",
+             type: "Int",
+           },
+           {
+             label: () => t("Months until"),
+             example: (date: moment.Moment) => moment(date).diff(moment(), "months").toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} Months until`,
+-            formula: FORMULAS.MONTHS_UNTIL,
++            formula: "MONTHS_UNTIL",
+             type: "Int",
+           },
+           {
+             label: () => t("Years since"),
+             example: (date: moment.Moment) => moment().diff(date, "years").toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} Years since`,
+-            formula: FORMULAS.YEARS_SINCE,
++            formula: "YEARS_SINCE",
+             type: "Int",
+           },
+           {
+             label: () => t("Years until"),
+             example: (date: moment.Moment) => moment(date).diff(moment(), "years").toString(),
+             columnLabel: (col: ColumnRec) => `${col.label()} Years until`,
+-            formula: FORMULAS.YEARS_UNTIL,
++            formula: "YEARS_UNTIL",
+             type: "Int",
+           },
+         ],
+@@ -423,7 +667,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("24-hour format"),
+             example: (date: moment.Moment) => date.format("HH"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Hour`,
+-            formula: FORMULAS.HOUR_24,
++            formula: "HOUR_24",
+             type: "Text",
+             default: true,
+           },
+@@ -431,7 +675,7 @@ const CONFIGURATION: Record<string, Section> = {
+             label: () => t("12-hour format"),
+             example: (date: moment.Moment) => date.format("h A"),
+             columnLabel: (col: ColumnRec) => `${col.label()} Hour`,
+-            formula: FORMULAS.HOUR_12,
++            formula: "HOUR_12",
+             type: "Text",
+           },
+           {
+@@ -439,7 +683,7 @@ const CONFIGURATION: Record<string, Section> = {
+             example: (date: moment.Moment) =>
+               date.hour() < 12 ? "Morning" : date.hour() < 18 ? "Afternoon" : "Evening",
+             columnLabel: (col: ColumnRec) => `${col.label()} Hour`,
+-            formula: FORMULAS.TIME_BUCKET,
++            formula: "TIME_BUCKET",
+             type: "Text",
+           },
+         ],
+@@ -448,14 +692,14 @@ const CONFIGURATION: Record<string, Section> = {
+         label: () => t("Minute"),
+         example: (date: moment.Moment) => date.format("mm"),
+         columnLabel: (col: ColumnRec) => `${col.label()} Minute`,
+-        formula: FORMULAS.MINUTE,
++        formula: "MINUTE",
+         type: "Int",
+       },
+       {
+         label: () => t("AM/PM"),
+         example: (date: moment.Moment) => date.format("A"),
+         columnLabel: (col: ColumnRec) => `${col.label()} AM/PM`,
+-        formula: FORMULAS.AM_PM,
++        formula: "AM_PM",
+         type: "Text",
+       },
+     ],
+@@ -467,11 +711,32 @@ const getFormula = (formulaTemplate: string, colId: string): string => {
+   return formulaTemplate.replace(/\$Column/g, `$${colId}`);
+ };
+ 
++/**
++ * Whether the dates of a column are read in the Jalali calendar. A helper column takes its calendar
++ * from the column it is built from: one that shows بهمن ۱۴۰۴ gets helpers that count the same way,
++ * and one that shows February 2026 keeps the Gregorian helpers. As everywhere else in Grist's Jalali
++ * support, the column's own widget option decides first, then the document locale, then the language
++ * of the interface.
++ */
++const readsJalali = (col: ColumnRec): boolean => shouldUseJalali(col.widgetOptionsJson.peek()?.jalali);
++
++/** The formula an item should create for this column: its Jalali counterpart, or the one above. */
++const formulaOf = (option: PlainItem, col: ColumnRec): string => {
++  return (readsJalali(col) && JALALI_FORMULAS[option.formula]) || FORMULAS[option.formula];
++};
++
++/** What the item will produce for the previewed date, in the calendar the column reads. */
++const exampleOf = (option: PlainItem, col: ColumnRec, current: moment.Moment): string | null => {
++  const jalali = readsJalali(col) ? JALALI_EXAMPLES[option.formula] : undefined;
++  return (jalali?.(current)) || (option.example ? option.example(current) : null);
++};
++
+ /**
+  * Leaf in the menu (item without subitems).
+  */
+ interface PlainItem {
+-  formula: string;
++  /** Which helper this item creates, by its key in FORMULAS (and in the Jalali tables above). */
++  formula: FormulaKey;
+   type: string;
+   columnLabel: (col: ColumnRec) => string;
+   label: () => string;
+@@ -563,7 +828,7 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
+         label: columnLabel,
+         type,
+         isFormula: true,
+-        formula: getFormula(option.formula, col.colId()),
++        formula: getFormula(formulaOf(option, col), col.colId()),
+         recalcWhen: RecalcWhen.DEFAULT,
+         recalcDeps: null,
+       },
+@@ -582,17 +847,21 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
+ 
+   // Helper to render the example from the configuration (if any)
+   const renderExample = (option: SectionItem, col: ColumnRec, current: moment.Moment) => {
+-    if ("example" in option && option.example) {
+-      return [
+-        cssExample(
+-          option.example(current),
+-          testId("date-helpers-item-example"),
+-        ),
+-        cssMinWidth.cls(""),
+-        cssMenuItemCmd.cls(""),
+-      ];
++    if (!("formula" in option)) {
++      return null;
+     }
+-    return null;
++    const example = exampleOf(option, col, current);
++    if (example === null) {
++      return null;
++    }
++    return [
++      cssExample(
++        example,
++        testId("date-helpers-item-example"),
++      ),
++      cssMinWidth.cls(""),
++      cssMenuItemCmd.cls(""),
++    ];
+   };
+ 
+   // Helper function to create a menu item from an option
 diff --git a/app/client/ui/LeftPanelCommon.ts b/app/client/ui/LeftPanelCommon.ts
 index a6e063fd7..8ef92e485 100644
 --- a/app/client/ui/LeftPanelCommon.ts
@@ -1589,6 +3273,76 @@ index 81aa6b96c..3948d1c0f 100644
  }
  
  // Builds a picker to stick into the popup. Takes care of setting up the initial selected value and
+diff --git a/app/client/ui/RelativeDatesOptions.ts b/app/client/ui/RelativeDatesOptions.ts
+index f719cb882..fc5d61cce 100644
+--- a/app/client/ui/RelativeDatesOptions.ts
++++ b/app/client/ui/RelativeDatesOptions.ts
+@@ -1,5 +1,6 @@
+ import { IRangeBoundType, isRelativeBound } from "app/common/FilterState";
+ import getCurrentTime from "app/common/getCurrentTime";
++import { jalaliWeekdayIndex, unixDaysToJalali } from "app/common/jalali";
+ import {
+   CURRENT_DATE,
+   diffUnit,
+@@ -47,12 +48,44 @@ const DEFAULT_OPTION_LIST: IRelativeDateSpec[] = [
+     endOf: true,
+   }]];
+ 
+-export function relativeDatesOptions(value: IRangeBoundType, valueFormatter: (val: any) => string,
++export function relativeDatesOptions(value: IRangeBoundType, valueFormatter: (val: any) => string, jalali = false,
+ ): { label: string, spec: IRangeBoundType }[] {
+-  return relativeDateOptionsSpec(value)
++  return (jalali ? jalaliOptions(value) : relativeDateOptionsSpec(value))
+     .map(spec => ({ spec, label: formatBoundOption(spec, valueFormatter) }));
+ }
+ 
++// Generate relative choices against Jalali boundaries, not Gregorian month/year boundaries.
++function jalaliOptions(value: IRangeBoundType): IRangeBoundType[] {
++  if (value === undefined) {
++    return DEFAULT_OPTION_LIST.map(spec => spec.map(p => ({ ...p, calendar: "jalali" as const })));
++  }
++  const timestamp = isRelativeBound(value) ? relativeDateToUnixTimestamp(value) : value;
++  const targetDay = Math.floor(timestamp / 86400);
++  const current = now();
++  const today = Math.floor(current.valueOf() / 86400000);
++  const target = unixDaysToJalali(targetDay);
++  const origin = unixDaysToJalali(today);
++  const quantities: [IPeriod["unit"], number][] = [
++    ["day", targetDay - today],
++    ["week", Math.floor((targetDay - jalaliWeekdayIndex(target.jy, target.jm, target.jd) -
++      today + jalaliWeekdayIndex(origin.jy, origin.jm, origin.jd)) / 7)],
++    ["month", (target.jy - origin.jy) * 12 + target.jm - origin.jm],
++    ["year", target.jy - origin.jy],
++  ];
++  const result: IRangeBoundType[] = [timestamp];
++  for (const [unit, quantity] of quantities) {
++    if (Math.abs(quantity) > (unit === "day" ? 90 : unit === "week" ? 4 : 12)) { continue; }
++    for (const endOf of unit === "day" ? [false] : [false, true]) {
++      const period: IPeriod = { unit, quantity, calendar: "jalali", ...(endOf ? { endOf } : {}) };
++      const base = relativeDateToUnixTimestamp([period]);
++      const offset = Math.round((timestamp - base) / 86400);
++      if (unit !== "day" && Math.abs(offset) > (unit === "week" ? 6 : 31)) { continue; }
++      result.push(offset ? [period, { quantity: offset, unit: "day" }] : [period]);
++    }
++  }
++  return result;
++}
++
+ // Returns a list of different relative date spec that all match passed in date value. If value is
+ // undefined it returns a default list of spec meant to showcase user the different flavors of
+ // relative date.
+@@ -137,6 +170,11 @@ export function updateRelativeDate(relativeDate: IRelativeDateSpec, date: number
+   const periods = Array.isArray(relativeDate) ? relativeDate : [relativeDate];
+ 
+   if ([1, 2].includes(periods.length)) {
++    if (periods[0].calendar === "jalali") {
++      const candidates = jalaliOptions(date);
++      return candidates.find(candidate => isRelativeBound(candidate) &&
++        candidate[0].unit === periods[0].unit && Boolean(candidate[0].endOf) === Boolean(periods[0].endOf)) ?? date;
++    }
+     const { unit, endOf } = periods[0];
+     const relDate = getMatchingDoubleRelativeDate(date, { unit, endOf });
+ 
 diff --git a/app/client/ui/RenameDocModal.ts b/app/client/ui/RenameDocModal.ts
 index b6115f620..361299afd 100644
 --- a/app/client/ui/RenameDocModal.ts
@@ -2001,42 +3755,64 @@ index b405b12f0..238e6dae2 100644
            (ctl) => {
              logTelemetryEvent("viewedTip", { full: { tipName: tip } });
 diff --git a/app/client/ui2018/ColorSelect.ts b/app/client/ui2018/ColorSelect.ts
-index 533ac37ff..299cd07a6 100644
+index 533ac37ff..7d33fbf0c 100644
 --- a/app/client/ui2018/ColorSelect.ts
 +++ b/app/client/ui2018/ColorSelect.ts
 @@ -1,4 +1,5 @@
  import { makeT } from "app/client/lib/localization";
-+import { rtlSetPopupToCreateDom } from "app/client/lib/rtlPlacement";
++import { attachAnchoredPopup, PopupControlLike } from "app/client/ui2018/AnchoredPopup";
  import { basicButton, primaryButton } from "app/client/ui2018/buttons";
  import { isLight, swatches } from "app/client/ui2018/ColorPalette";
  import { testId, theme, vars } from "app/client/ui2018/cssVars";
-@@ -10,7 +11,7 @@ import { cssSelectBtn } from "app/client/ui2018/select";
+@@ -10,7 +11,6 @@ import { cssSelectBtn } from "app/client/ui2018/select";
  import { isValidHex } from "app/common/gutil";
  
  import { BindableValue, Computed, Disposable, dom, DomElementArg, Observable, onKeyDown, styled } from "grainjs";
 -import { defaultMenuOptions, IOpenController, setPopupToCreateDom } from "popweasel";
-+import { defaultMenuOptions, IOpenController } from "popweasel";
  
  const t = makeT("ColorSelect");
  
-@@ -104,7 +105,7 @@ export function colorSelect(
+@@ -100,11 +100,14 @@ export function colorSelect(
+     testId("color-select"),
+   );
+ 
+-  const domCreator = (ctl: IOpenController) => {
++  const domCreator = (ctl: PopupControlLike) => {
      onOpen?.();
      return buildColorPicker(ctl, { styleOptions, onSave, onRevert });
    };
 -  setPopupToCreateDom(selectBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
-+  rtlSetPopupToCreateDom(selectBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
++  // Not popweasel/popper: see app/client/ui2018/AnchoredPopup.ts for why the color palettes are
++  // placed by hand (right-to-left documents misplaced the popper-based popup, and its absolute
++  // box disturbed the layout of the panel it was opened from).
++  attachAnchoredPopup(selectBtn, domCreator);
  
    return selectBtn;
  }
-@@ -141,7 +142,7 @@ export function colorButton(options: ColorButtonOptions): Element {
+@@ -139,9 +142,9 @@ export function colorButton(options: ColorButtonOptions): Element {
+     testId("color-button"),
+   );
  
-   const domCreator = (ctl: IOpenController) =>
+-  const domCreator = (ctl: IOpenController) =>
++  const domCreator = (ctl: PopupControlLike) =>
      buildColorPicker(ctl, colorPickerOptions, colorPickerDomArgs);
 -  setPopupToCreateDom(iconBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
-+  rtlSetPopupToCreateDom(iconBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
++  attachAnchoredPopup(iconBtn, domCreator);
  
    return iconBtn;
  }
+@@ -154,7 +157,10 @@ interface ColorPickerOptions {
+ }
+ 
+ export function buildColorPicker(
+-  ctl: IOpenController,
++  // Typed by the surface this function actually uses (close + onDispose), so both our own
++  // AnchoredPopup control and popweasel's IOpenController -- which RenameDocModal still passes --
++  // are accepted.
++  ctl: PopupControlLike,
+   options: ColorPickerOptions,
+   ...domArgs: DomElementArg[]
+ ): Element {
 diff --git a/app/client/ui2018/ariaTabs.ts b/app/client/ui2018/ariaTabs.ts
 index 31060eaa4..29c20a2a7 100644
 --- a/app/client/ui2018/ariaTabs.ts
@@ -2309,13 +4085,14 @@ index ace277b4e..d9b59a8d1 100644
          // Close if clicking into the background. (The default modal's behavior for this isn't
          // triggered because our content covers the whole screen.)
 diff --git a/app/client/widgets/DateEditor.ts b/app/client/widgets/DateEditor.ts
-index 49b75d29f..f37f6da51 100644
+index 49b75d29f..2746362df 100644
 --- a/app/client/widgets/DateEditor.ts
 +++ b/app/client/widgets/DateEditor.ts
-@@ -1,9 +1,21 @@
+@@ -1,9 +1,23 @@
  import { CommandGroup, createGroup } from "app/client/components/commands";
  import { loadScript } from "app/client/lib/loadScript";
  import { detectCurrentLang } from "app/client/lib/localization";
++import { attachPopupAtAnchor } from "app/client/lib/popupClamp";
 +import { buildJalaliPicker, JalaliPickerOptions } from "app/client/ui/JalaliDatePicker";
  import { FieldOptions } from "app/client/widgets/NewBaseEditor";
  import { NTextEditor } from "app/client/widgets/NTextEditor";
@@ -2330,11 +4107,12 @@ index 49b75d29f..f37f6da51 100644
 +  peekDocSettingsLocale,
 +  shouldUseJalali,
 +  splitDateFormat,
++  toPersianDigits,
 +} from "app/common/jalali";
  import { parseDate, TWO_DIGIT_YEAR_THRESHOLD } from "app/common/parseDate";
  
  import { dom } from "grainjs";
-@@ -21,13 +33,21 @@ monkeyPatchDatepicker();
+@@ -21,13 +35,21 @@ monkeyPatchDatepicker();
  /**
   * DateEditor - Editor for Date type. Includes a dropdown datepicker.
   *  See reference: http://bootstrap-datepicker.readthedocs.org/en/latest/index.html
@@ -2356,7 +4134,7 @@ index 49b75d29f..f37f6da51 100644
  
    constructor(
      options: FieldOptions,
-@@ -37,13 +57,27 @@ export class DateEditor extends NTextEditor {
+@@ -37,13 +59,27 @@ export class DateEditor extends NTextEditor {
  
      // Update moment format string to represent a date unambiguously.
      this.safeFormat = makeFullMomentFormat(this._dateFormat || "");
@@ -2385,7 +4163,7 @@ index 49b75d29f..f37f6da51 100644
        this.textInput.setAttribute("placeholder", placeholder);
      }
  
-@@ -60,8 +94,12 @@ export class DateEditor extends NTextEditor {
+@@ -60,8 +96,12 @@ export class DateEditor extends NTextEditor {
          datepickerFocus: () => { this._allowKeyboardNav(true); },
        };
        const datepickerCommandGroup = this.autoDispose(createGroup(datepickerCommands, this, true));
@@ -2400,7 +4178,7 @@ index 49b75d29f..f37f6da51 100644
      }
    }
  
-@@ -69,6 +107,7 @@ export class DateEditor extends NTextEditor {
+@@ -69,6 +109,7 @@ export class DateEditor extends NTextEditor {
      const timestamp = parseDate(this.textInput.value, {
        dateFormat: this.safeFormat,
        timezone: this.timezone,
@@ -2408,7 +4186,7 @@ index 49b75d29f..f37f6da51 100644
      });
      return timestamp !== null ? timestamp : this.textInput.value;
    }
-@@ -76,22 +115,94 @@ export class DateEditor extends NTextEditor {
+@@ -76,22 +117,99 @@ export class DateEditor extends NTextEditor {
    // Moment value formatting helper.
    protected formatValue(value: CellValue, formatString: string | undefined, shouldFallBackToValue: boolean) {
      if (typeof value === "number" && formatString) {
@@ -2456,30 +4234,33 @@ index 49b75d29f..f37f6da51 100644
 +   * so the time zone and time of day keep being the editor's business rather than the calendar's.
 +   */
 +  private _attachJalaliPicker() {
++    this._closeJalaliPicker();
 +    const options: JalaliPickerOptions = {
 +      initial: this._currentJalaliDate(),
 +      persianDigits: true,
 +      onPick: (j: JalaliDate) => {
-+        this.textInput.value = this._formatJalali(j);
 +        this._closeJalaliPicker();
++        this.textInput.value = this._formatJalali(j);
 +        this.textInput.focus();
 +        this.onInput();
 +      },
 +      onClose: () => { this._closeJalaliPicker(); this.textInput.focus(); },
 +    };
 +    const picker = buildJalaliPicker(options);
-+    picker.classList.add("clipboard_allow_focus");
++    picker.classList.add("clipboard_group_focus");
 +    this._jalaliPicker = picker;
-+    // Put it next to the editor's own box: .cell_editor is the positioned ancestor, so the
-+    // calendar hangs below the cell without being clipped by the editor's overflow.
-+    (this.getDom() || this.cellEditorDiv).appendChild(picker);
++    // Outside the editor's scroll pane, so placement can flip above and avoid clipping.
++    document.body.appendChild(picker);
++    attachPopupAtAnchor(picker, this.textInput);
 +    this.onDispose(() => this._closeJalaliPicker());
 +  }
 +
 +  private _closeJalaliPicker() {
 +    if (this._jalaliPicker) {
-+      this._jalaliPicker.remove();
++      const picker = this._jalaliPicker;
 +      this._jalaliPicker = null;
++      picker.remove();
++      dom.domDispose(picker);
 +    }
 +  }
 +
@@ -2487,7 +4268,9 @@ index 49b75d29f..f37f6da51 100644
 +  private _formatJalali(j: JalaliDate): string {
 +    const weekday = jalaliWeekdayIndex(j.jy, j.jm, j.jd);
 +    const { date } = splitDateFormat(this.safeFormat);
-+    return formatJalaliDatePart(j, weekday, date, jalaliFormatOptions());
++    const options = jalaliFormatOptions();
++    const formatted = formatJalaliDatePart(j, weekday, date, options);
++    return options.digits === "persian" ? toPersianDigits(formatted) : formatted;
 +  }
 +
 +  /** The date currently in the input, in the Jalali calendar, or null if it doesn't read as one. */
@@ -2590,7 +4373,7 @@ index fc7ed421c..059f43fe5 100644
    return dom("div",
      this.buildDateConfigDom(),
 diff --git a/app/client/widgets/DateTimeEditor.ts b/app/client/widgets/DateTimeEditor.ts
-index d83abe284..d8466f028 100644
+index d83abe284..af678634b 100644
 --- a/app/client/widgets/DateTimeEditor.ts
 +++ b/app/client/widgets/DateTimeEditor.ts
 @@ -95,6 +95,7 @@ export class DateTimeEditor extends DateEditor {
@@ -2601,6 +4384,18 @@ index d83abe284..d8466f028 100644
      });
      return timestamp !== null ? timestamp :
        (date && time ? `${date} ${time}` : date || time);
+@@ -141,6 +142,11 @@ export class DateTimeEditor extends DateEditor {
+   /**
+    * Returns which element has focus: 0 if date, 1 if time, null if neither.
+    */
++  protected onInput() {
++    if (this.options.readonly || !this._timeInput) { return super.onInput(); }
++    this._onChange();
++  }
++
+   private _focusIndex() {
+     return document.activeElement === this._dateInput ? 0 :
+       (document.activeElement === this._timeInput ? 1 : null);
 diff --git a/app/client/widgets/NumericEditor.ts b/app/client/widgets/NumericEditor.ts
 index a4b756045..b80fb6b40 100644
 --- a/app/client/widgets/NumericEditor.ts
@@ -2685,98 +4480,116 @@ index cb0bd6bc9..66381db14 100644
  
  const cssLabel = styled("div", `
 diff --git a/app/client/widgets/UserType.ts b/app/client/widgets/UserType.ts
-index 0cc95e429..b00cc9ef2 100644
+index 0cc95e429..528835eb4 100644
 --- a/app/client/widgets/UserType.ts
 +++ b/app/client/widgets/UserType.ts
-@@ -13,7 +13,7 @@ export const typeDefs: any = {
+@@ -2,6 +2,17 @@
+ // and defaults for all widget settings
+ // The names of widgets are used, instead of the actual classes needed, in order to limit
+ // the spread of dependencies.  See ./UserTypeImpl for actual classes.
++import { isRtlInterface } from "app/client/lib/localization";
++
++/**
++ * The Persian layer's default alignment is a reading-direction choice: text and choices read from
++ * the right, numbers and dates sit centred. In a left-to-right interface (English documents and
++ * the upstream browser tests) keep the original upstream defaults instead, so a column's alignment
++ * does not change just because this build ships a Persian layer.
++ */
++const rtlDefault = (rtl: string, ltr: string) =>
++  (typeof document !== "undefined" && isRtlInterface()) ? rtl : ltr;
++
+ export const typeDefs: any = {
+   // TODO : translate labels (can not use classic makeT function)
+   Any: {
+@@ -13,7 +24,7 @@ export const typeDefs: any = {
          editCons: "TextEditor",
          icon: "FieldTextbox",
          options: {
 -          alignment: "left",
-+          alignment: "right",
++          alignment: rtlDefault("right", "left"),
            wrap: undefined,
          },
        },
-@@ -29,7 +29,7 @@ export const typeDefs: any = {
+@@ -29,7 +40,7 @@ export const typeDefs: any = {
          editCons: "TextEditor",
          icon: "FieldTextbox",
          options: {
 -          alignment: "left",
-+          alignment: "right",
++          alignment: rtlDefault("right", "left"),
            wrap: undefined,
          },
        },
-@@ -38,7 +38,7 @@ export const typeDefs: any = {
+@@ -38,7 +49,7 @@ export const typeDefs: any = {
          editCons: "TextEditor",
          icon: "FieldMarkdown",
          options: {
 -          alignment: "left",
-+          alignment: "right",
++          alignment: rtlDefault("right", "left"),
            wrap: undefined,
          },
        },
-@@ -47,7 +47,7 @@ export const typeDefs: any = {
+@@ -47,7 +58,7 @@ export const typeDefs: any = {
          editCons: "HyperLinkEditor",
          icon: "FieldLink",
          options: {
 -          alignment: "left",
-+          alignment: "right",
++          alignment: rtlDefault("right", "left"),
            wrap: undefined,
          },
        },
-@@ -63,7 +63,7 @@ export const typeDefs: any = {
+@@ -63,7 +74,7 @@ export const typeDefs: any = {
          editCons: "NumericEditor",
          icon: "FieldTextbox",
          options: {
 -          alignment: "right",
-+          alignment: "center",
++          alignment: rtlDefault("center", "right"),
            wrap: undefined,
            decimals: undefined,
            maxDecimals: undefined,
-@@ -77,7 +77,7 @@ export const typeDefs: any = {
+@@ -77,7 +88,7 @@ export const typeDefs: any = {
          editCons: "NumericEditor",
          icon: "FieldSpinner",
          options: {
 -          alignment: "right",
-+          alignment: "center",
++          alignment: rtlDefault("center", "right"),
            wrap: undefined,
            decimals: undefined,
            maxDecimals: undefined,
-@@ -99,7 +99,7 @@ export const typeDefs: any = {
+@@ -99,7 +110,7 @@ export const typeDefs: any = {
          icon: "FieldTextbox",
          options: {
            decimals: 0,
 -          alignment: "right",
-+          alignment: "center",
++          alignment: rtlDefault("center", "right"),
            wrap: undefined,
            maxDecimals: undefined,
            numMode: undefined,
-@@ -113,7 +113,7 @@ export const typeDefs: any = {
+@@ -113,7 +124,7 @@ export const typeDefs: any = {
          icon: "FieldSpinner",
          options: {
            decimals: 0,
 -          alignment: "right",
-+          alignment: "center",
++          alignment: rtlDefault("center", "right"),
            wrap: undefined,
            maxDecimals: undefined,
            numMode: undefined,
-@@ -164,7 +164,9 @@ export const typeDefs: any = {
+@@ -164,7 +175,9 @@ export const typeDefs: any = {
          options: {
            dateFormat: "YYYY-MM-DD",
            isCustomDateFormat: false,
 -          alignment: "left",
-+          alignment: "center",
++          alignment: rtlDefault("center", "left"),
 +          // null means "follow the document language"; true/false pin the calendar for this column.
 +          jalali: null,
          },
        },
      },
-@@ -183,7 +185,25 @@ export const typeDefs: any = {
+@@ -183,7 +196,25 @@ export const typeDefs: any = {
            timeFormat: "h:mma",
            isCustomDateFormat: false,
            isCustomTimeFormat: false,
 -          alignment: "left",
-+          alignment: "center",
++          alignment: rtlDefault("center", "left"),
 +          jalali: null,               // See the Date widget above.
 +        },
 +      },
@@ -2793,26 +4606,26 @@ index 0cc95e429..b00cc9ef2 100644
 +        icon: "FieldTextbox",
 +        options: {
 +          timeFormat: "HH:mm",
-+          alignment: "center",
++          alignment: rtlDefault("center", "left"),
 +          jalali: null,               // See the Date widget above.
          },
        },
      },
-@@ -198,7 +218,7 @@ export const typeDefs: any = {
+@@ -198,7 +229,7 @@ export const typeDefs: any = {
          editCons: "ChoiceEditor",
          icon: "FieldTextbox",
          options: {
 -          alignment: "left",
-+          alignment: "right",
++          alignment: rtlDefault("right", "left"),
            wrap: undefined,
            choices: undefined,
            choiceOptions: undefined,
-@@ -216,7 +236,7 @@ export const typeDefs: any = {
+@@ -216,7 +247,7 @@ export const typeDefs: any = {
          editCons: "ChoiceListEditor",
          icon: "FieldTextbox",
          options: {
 -          alignment: "left",
-+          alignment: "right",
++          alignment: rtlDefault("right", "left"),
            wrap: undefined,
            choices: undefined,
            choiceOptions: undefined,
@@ -2839,7 +4652,7 @@ index be951fccf..e3d80cc0d 100644
    ReferenceListEditor: ReferenceListEditor,
    ChoiceTextBox: ChoiceTextBox,
 diff --git a/app/common/ColumnFilterFunc.ts b/app/common/ColumnFilterFunc.ts
-index b044d9d9e..4df8f12ef 100644
+index b044d9d9e..25b44dcf5 100644
 --- a/app/common/ColumnFilterFunc.ts
 +++ b/app/common/ColumnFilterFunc.ts
 @@ -1,6 +1,8 @@
@@ -2861,6 +4674,17 @@ index b044d9d9e..4df8f12ef 100644
        if (isDateLikeType(columnType)) {
          const info = extractInfoFromColType(columnType);
          const timezone = (info.type === "DateTime" && info.timezone) || "utc";
+@@ -68,7 +70,9 @@ function changeTimezone(date: IRangeBoundType,
+   mod: (m: Moment) => void = noop): number | undefined {
+   if (date === undefined) { return undefined; }
+   const val = isRelativeBound(date) ? relativeDateToUnixTimestamp(date) : date;
+-  const m = moment.tz(val * 1000, timezone);
++  // Bounds are calendar dates represented at UTC midnight. Interpret those date components in
++  // the column's timezone; converting the instant instead can select the preceding day west of UTC.
++  const m = moment.utc(val * 1000).tz(timezone, true);
+   mod(m);
+   return Math.floor(m.valueOf() / 1000);
+ }
 diff --git a/app/common/Locales.ts b/app/common/Locales.ts
 index d501c2598..9dfb9fc58 100644
 --- a/app/common/Locales.ts
@@ -2953,6 +4777,123 @@ index 7cf13ed0f..7bf1fc4c5 100644
  // Safari 13 and some other browsers don't support narrowSymbol option:
  // https://github.com/mdn/browser-compat-data/issues/8985
  // https://caniuse.com/?search=currencyDisplay
+diff --git a/app/common/NumberParse.ts b/app/common/NumberParse.ts
+index b68b11c48..7ac278b84 100644
+--- a/app/common/NumberParse.ts
++++ b/app/common/NumberParse.ts
+@@ -7,7 +7,7 @@
+ import { DocumentSettings } from "app/common/DocumentSettings";
+ import { getDistinctValues } from "app/common/gutil";
+ import { getCurrency, NumberFormatOptions, NumMode, parseNumMode } from "app/common/NumberFormat";
+-import { buildNumberFormat } from "app/common/NumberFormat";
++import { buildNumberFormat, PERSIAN_CURRENCY_SYMBOLS } from "app/common/NumberFormat";
+ 
+ import escapeRegExp from "lodash/escapeRegExp";
+ import last from "lodash/last";
+@@ -47,7 +47,7 @@ export default class NumberParse {
+   // 200e = Left-to-right mark
+   // 200f = Right-to-left mark
+   // 061c = Arabic letter mark
+-  public static readonly removeCharsRegex = /[\s\u200e\u200f\u061c]/g;
++  public static readonly removeCharsRegex = /[\s\u200e\u200f\u061c\u2066-\u2069]/g;
+ 
+   public static fromSettings(docSettings: DocumentSettings, options: NumberFormatOptions = {}) {
+     return new NumberParse(docSettings.locale, getCurrency(options, docSettings));
+@@ -67,6 +67,7 @@ export default class NumberParse {
+ 
+   public readonly currencyEndsInMinusSign: boolean;
+ 
++  private readonly _currencySymbols: string[];
+   private readonly _exponentSeparatorRegex: RegExp;
+   private readonly _digitGroupSeparatorRegex: RegExp;
+ 
+@@ -88,7 +89,10 @@ export default class NumberParse {
+       return part?.value || "";
+     }
+ 
+-    this.currencySymbol = getPart("currency", "currency");
++    const intlCurrencySymbol = getPart("currency", "currency");
++    const persianSymbol = PERSIAN_CURRENCY_SYMBOLS[currency];
++    this._currencySymbols = [...new Set([intlCurrencySymbol, persianSymbol].filter(Boolean))];
++    this.currencySymbol = persianSymbol || intlCurrencySymbol;
+     this.percentageSymbol = getPart("percentSign", "percent");
+     this.exponentSeparator = getPart("exponentSeparator", "scientific");
+     this.minusSign = getPart("minusSign");
+@@ -144,7 +148,13 @@ export default class NumberParse {
+    */
+   public parse(value: string): { result: number, cleaned: string, options: ParsedOptions } | null {
+     // Remove characters before checking for parentheses on the ends of the string.
+-    const [value2, isCurrency] = removeSymbol(value, this.currencySymbol);
++    let value2 = value;
++    let isCurrency = false;
++    for (const symbol of this._currencySymbols) {
++      const [rest, found] = removeSymbol(value2, symbol);
++      value2 = rest;
++      isCurrency = isCurrency || found;
++    }
+     const [value3, isPercent] = removeSymbol(value2, this.percentageSymbol);
+ 
+     // Remove whitespace and special characters, after currency because some currencies contain spaces.
+diff --git a/app/common/RelativeDates.ts b/app/common/RelativeDates.ts
+index 883c848b9..b5968a626 100644
+--- a/app/common/RelativeDates.ts
++++ b/app/common/RelativeDates.ts
+@@ -3,6 +3,8 @@
+ // periods gets applied successively which eventually yields to the final date. Typical relative
+ 
+ import getCurrentTime from "app/common/getCurrentTime";
++import { addJalaliMonths, jalaliMonthLength, jalaliToUnixDays, jalaliWeekdayIndex,
++  unixDaysToJalali } from "app/common/jalali";
+ 
+ import isEqual from "lodash/isEqual";
+ import isNumber from "lodash/isNumber";
+@@ -25,6 +27,7 @@ export interface IPeriod {
+   quantity: number;
+   unit: "day" | "week" | "month" | "year";
+   endOf?: boolean;
++  calendar?: "jalali";
+ }
+ 
+ export const CURRENT_DATE: IRelativeDateSpec = [{ quantity: 0, unit: "day" }];
+@@ -42,6 +45,21 @@ export function relativeDateToUnixTimestamp(bound: IRelativeDateSpec): number {
+ 
+   for (const period of periods) {
+     const { quantity, unit, endOf } = period;
++    if (period.calendar === "jalali" && unit !== "day") {
++      const days = Math.floor(date.valueOf() / 86400000);
++      let j = unixDaysToJalali(days);
++      let target: number;
++      if (unit === "week") {
++        target = days + quantity * 7 - jalaliWeekdayIndex(j.jy, j.jm, j.jd) + (endOf ? 6 : 0);
++      } else {
++        j = addJalaliMonths(j, quantity * (unit === "year" ? 12 : 1));
++        const month = unit === "year" ? (endOf ? 12 : 1) : j.jm;
++        const day = endOf ? jalaliMonthLength(j.jy, month) : 1;
++        target = jalaliToUnixDays(j.jy, month, day);
++      }
++      date.set({ year: 1970, month: 0, date: 1 }).add(target, "days").startOf("day");
++      continue;
++    }
+ 
+     date.add(quantity, unit);
+     if (endOf) {
+@@ -58,6 +76,16 @@ export function relativeDateToUnixTimestamp(bound: IRelativeDateSpec): number {
+ 
+ // Format a relative date.
+ export function formatRelBounds(periods: IPeriod[]): string {
++  if (periods[0]?.calendar === "jalali") {
++    const { unit, quantity, endOf } = periods[0];
++    const names = { day: "روز", week: "هفته", month: "ماه", year: "سال" };
++    const reference = quantity === 0 ? `این ${names[unit]}` :
++      quantity === -1 ? `${names[unit]} گذشته` : quantity === 1 ? `${names[unit]} آینده` :
++        `${Math.abs(quantity)} ${names[unit]} ${quantity < 0 ? "پیش" : "بعد"}`;
++    const prefix = unit === "day" ? "" : (endOf ? "پایان " : "شروع ");
++    const offset = periods[1]?.quantity || 0;
++    return `${prefix}${reference}${offset ? `، ${Math.abs(offset)} روز ${offset < 0 ? "قبل" : "بعد"}` : ""}`;
++  }
+   // if 2nd period is moot revert to one single period
+   periods = periods[1]?.quantity ? periods : [periods[0]];
+ 
 diff --git a/app/common/ValueConverter.ts b/app/common/ValueConverter.ts
 index 93ee8dbac..bcdec50fa 100644
 --- a/app/common/ValueConverter.ts
@@ -3559,6 +5500,18 @@ index 308f3ec5e..0fe5c9d32 100644
 -  "Date" | "DateTime" |
 +  "Date" | "DateTime" | "Time" |
    "Id" | "Int" | "ManualSortPos" | "Numeric" | "PositionNumber" | "Ref" | "RefList" | "Text";
+diff --git a/app/server/lib/DocApi.ts b/app/server/lib/DocApi.ts
+index a00fbc52f..c7de73f47 100644
+--- a/app/server/lib/DocApi.ts
++++ b/app/server/lib/DocApi.ts
+@@ -1559,6 +1559,7 @@ export class DocWorkerApi {
+           formLayoutSpec,
+           formTableId,
+           formTitle,
++          docLocale: activeDoc.docData.docSettings().locale,
+         });
+       }),
+     );
 diff --git a/app/server/lib/DocStorage.ts b/app/server/lib/DocStorage.ts
 index 743ec6165..0894ec6b8 100644
 --- a/app/server/lib/DocStorage.ts
@@ -5632,6 +7585,31 @@ index 0967ef424..59b35952b 100644
 +  }
 +}
 \ No newline at end of file
+diff --git a/buildtools/build.sh b/buildtools/build.sh
+index c548cd144..f0ccaf849 100755
+--- a/buildtools/build.sh
++++ b/buildtools/build.sh
+@@ -68,3 +68,20 @@ webpack --config $WEBPACK_CONFIG $WEBPACK_MODE
+ webpack --config buildtools/webpack.check.js $WEBPACK_MODE
+ webpack --config buildtools/webpack.api.config.js $WEBPACK_MODE
+ cat app/client/*.css app/client/*/*.css > static/bundle.css
++
++# Two stylesheets are served to the client straight out of static/, where the repo keeps them as
++# symlinks into node_modules: static/katex (KaTeX's whole dist, for math in Markdown cells and
++# comments) and static/toastui-calendar.min.css (the calendar widget). A symlink survives a git
++# checkout, but not every way of moving a tree does -- a ZIP download, a copy that drops or
++# dereferences links -- and then the client asks for a file nothing serves. Write real copies
++# alongside them, which loadCssFirstAvailable() in app/client/lib/imports.js falls back on. Only
++# what the browser actually fetches is copied: the minified CSS, and KaTeX's woff2 fonts (every
++# browser that can render the page at all supports woff2).
++if [[ -d node_modules/katex/dist ]]; then
++  mkdir -p static/katex-dist/fonts
++  cp -L node_modules/katex/dist/katex.min.css static/katex-dist/katex.min.css
++  cp -L node_modules/katex/dist/fonts/*.woff2 static/katex-dist/fonts/
++fi
++if [[ -f node_modules/@toast-ui/calendar/dist/toastui-calendar.min.css ]]; then
++  cp -L node_modules/@toast-ui/calendar/dist/toastui-calendar.min.css static/toastui-calendar-dist.min.css
++fi
 diff --git a/sandbox/grist/column.py b/sandbox/grist/column.py
 index a475c1629..d32f3e014 100644
 --- a/sandbox/grist/column.py
@@ -5678,6 +7656,17 @@ index c252066a9..d51cf71eb 100644
        Any="Any",
        Attachments="Any",
      )[parts[0]]
+diff --git a/sandbox/grist/functions/__init__.py b/sandbox/grist/functions/__init__.py
+index 5cb3855be..769dee2b2 100644
+--- a/sandbox/grist/functions/__init__.py
++++ b/sandbox/grist/functions/__init__.py
+@@ -1,5 +1,6 @@
+ # pylint: disable=wildcard-import, unused-argument
+ from .date import *
++from .jalali import *
+ from .info import *
+ from .logical import *
+ from .lookup import *
 diff --git a/sandbox/grist/functions/date.py b/sandbox/grist/functions/date.py
 index 3b557cac3..54271c4f7 100644
 --- a/sandbox/grist/functions/date.py

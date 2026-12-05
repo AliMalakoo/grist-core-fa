@@ -1,6 +1,7 @@
 import { CommandGroup, createGroup } from "app/client/components/commands";
 import { loadScript } from "app/client/lib/loadScript";
 import { detectCurrentLang } from "app/client/lib/localization";
+import { attachPopupAtAnchor } from "app/client/lib/popupClamp";
 import { buildJalaliPicker, JalaliPickerOptions } from "app/client/ui/JalaliDatePicker";
 import { FieldOptions } from "app/client/widgets/NewBaseEditor";
 import { NTextEditor } from "app/client/widgets/NTextEditor";
@@ -15,6 +16,7 @@ import {
   peekDocSettingsLocale,
   shouldUseJalali,
   splitDateFormat,
+  toPersianDigits,
 } from "app/common/jalali";
 import { parseDate, TWO_DIGIT_YEAR_THRESHOLD } from "app/common/parseDate";
 
@@ -156,30 +158,33 @@ export class DateEditor extends NTextEditor {
    * so the time zone and time of day keep being the editor's business rather than the calendar's.
    */
   private _attachJalaliPicker() {
+    this._closeJalaliPicker();
     const options: JalaliPickerOptions = {
       initial: this._currentJalaliDate(),
       persianDigits: true,
       onPick: (j: JalaliDate) => {
-        this.textInput.value = this._formatJalali(j);
         this._closeJalaliPicker();
+        this.textInput.value = this._formatJalali(j);
         this.textInput.focus();
         this.onInput();
       },
       onClose: () => { this._closeJalaliPicker(); this.textInput.focus(); },
     };
     const picker = buildJalaliPicker(options);
-    picker.classList.add("clipboard_allow_focus");
+    picker.classList.add("clipboard_group_focus");
     this._jalaliPicker = picker;
-    // Put it next to the editor's own box: .cell_editor is the positioned ancestor, so the
-    // calendar hangs below the cell without being clipped by the editor's overflow.
-    (this.getDom() || this.cellEditorDiv).appendChild(picker);
+    // Outside the editor's scroll pane, so placement can flip above and avoid clipping.
+    document.body.appendChild(picker);
+    attachPopupAtAnchor(picker, this.textInput);
     this.onDispose(() => this._closeJalaliPicker());
   }
 
   private _closeJalaliPicker() {
     if (this._jalaliPicker) {
-      this._jalaliPicker.remove();
+      const picker = this._jalaliPicker;
       this._jalaliPicker = null;
+      picker.remove();
+      dom.domDispose(picker);
     }
   }
 
@@ -187,7 +192,9 @@ export class DateEditor extends NTextEditor {
   private _formatJalali(j: JalaliDate): string {
     const weekday = jalaliWeekdayIndex(j.jy, j.jm, j.jd);
     const { date } = splitDateFormat(this.safeFormat);
-    return formatJalaliDatePart(j, weekday, date, jalaliFormatOptions());
+    const options = jalaliFormatOptions();
+    const formatted = formatJalaliDatePart(j, weekday, date, options);
+    return options.digits === "persian" ? toPersianDigits(formatted) : formatted;
   }
 
   /** The date currently in the input, in the Jalali calendar, or null if it doesn't read as one. */

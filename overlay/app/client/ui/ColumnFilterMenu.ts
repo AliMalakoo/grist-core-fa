@@ -38,6 +38,7 @@ import { IRelativeDateSpec, isEquivalentFilter, isRelativeBound } from "app/comm
 import {
   extractTypeFromColType, isDateLikeType, isList, isNumberType, isRefListType, isTimeType,
 } from "app/common/gristTypes";
+import { shouldUseJalali } from "app/common/jalali";
 import { formatRelBounds } from "app/common/RelativeDates";
 import { createFormatter } from "app/common/ValueFormatter";
 import { UIRowId } from "app/plugin/GristAPI";
@@ -62,6 +63,7 @@ export interface IFilterMenuOptions {
   rangeInputOptions?: IRangeInputOptions;
   showAllFiltersButton?: boolean;
   showPinButton?: boolean;
+  jalali?: boolean;
   doCancel(): void;
   doSave(): void;
   renderValue(key: CellValue, value: IFilterCount): DomElementArg;
@@ -104,6 +106,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
   const showRangeFilter = isNumberType(columnFilter.columnType) || isDateLikeType(columnFilter.columnType) ||
     isTimeType(columnFilter.columnType);
   const isDateFilter = isDateLikeType(columnFilter.columnType);
+  const jalali = isDateFilter && Boolean(opts.jalali);
   const selectedBoundObs = Observable.create<"min" | "max" | null>(owner, null);
   const viewTypeObs = Computed.create<IColumnFilterViewType>(owner,
     use => isDateFilter && use(selectedBoundObs) ? "calendarView" : "listView",
@@ -152,7 +155,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
       cssRangeContainer(
         rangeInput(
           columnFilter.min, {
-            isDateFilter,
+            isDateFilter, jalali,
             placeholder: isDateFilter ? t("Start") : t("Min"),
             valueParser,
             valueFormatter,
@@ -165,7 +168,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
         ),
         rangeInput(
           columnFilter.max, {
-            isDateFilter,
+            isDateFilter, jalali,
             placeholder: isDateFilter ? t("End") : t("Max"),
             valueParser,
             valueFormatter,
@@ -180,9 +183,10 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
       // presets links
       dom.maybe(isDateFilter, () => {
         function action(option: IDateRangeOption) {
-          const { min, max } = option;
-          columnFilter.min.set(min);
-          columnFilter.max.set(max);
+          const mark = (periods: IRelativeDateSpec) => jalali ?
+            periods.map(p => ({ ...p, calendar: "jalali" as const })) : periods;
+          columnFilter.min.set(mark(option.min));
+          columnFilter.max.set(mark(option.max));
           // open the calendar view
           selectedBoundObs.set("min");
         }
@@ -211,7 +215,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
 
     dom.domComputed(viewTypeObs, viewType => viewType === "listView" ? ListView() :
       dom.create(ColumnFilterCalendarView, {
-        viewTypeObs, selectedBoundObs, columnFilter,
+        viewTypeObs, selectedBoundObs, columnFilter, jalali,
       })),
     Footer(),
 
@@ -410,6 +414,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
 
 export interface IRangeInputOptions {
   isDateFilter: boolean;
+  jalali?: boolean;
   placeholder: string;
   isSelected: Observable<boolean>;
   viewTypeObs: Observable<IColumnFilterViewType>;
@@ -730,6 +735,8 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
   return columnFilterMenu(openCtl, {
     model,
     valueCounts,
+    jalali: shouldUseJalali(
+      fieldOrColumn.origCol.peek().widgetOptionsJson.peek()?.jalali, colFormatter.docSettings.locale),
     onClose: () => { openCtl.close(); onClose(); },
     doSave: () => {
       const spec = columnFilter.makeFilterJson();

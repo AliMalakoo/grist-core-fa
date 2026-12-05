@@ -70,7 +70,9 @@ function changeTimezone(date: IRangeBoundType,
   mod: (m: Moment) => void = noop): number | undefined {
   if (date === undefined) { return undefined; }
   const val = isRelativeBound(date) ? relativeDateToUnixTimestamp(date) : date;
-  const m = moment.tz(val * 1000, timezone);
+  // Bounds are calendar dates represented at UTC midnight. Interpret those date components in
+  // the column's timezone; converting the instant instead can select the preceding day west of UTC.
+  const m = moment.utc(val * 1000).tz(timezone, true);
   mod(m);
   return Math.floor(m.valueOf() / 1000);
 }

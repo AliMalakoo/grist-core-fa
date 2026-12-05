@@ -1333,17 +1333,17 @@ export default class GridView extends BaseView {
    *        |0____|1____|..5|6__*_|         Returns 6
    *        |0____|1____|..5|6____| *       Returns 6
    **/
-  // Convert a mouse event's pageX into "flow" coordinates: a distance from the flow-start edge
+  // Convert a mouse event's clientX into "flow" coordinates: a distance from the flow-start edge
   // of the scroll pane (the left edge in LTR, the right edge in RTL).
   protected _mouseFlowX(event: MouseEvent): number {
     const rect = this.scrollPane.getBoundingClientRect();
-    return isRtl() ? rect.right - event.pageX : event.pageX - rect.left;
+    return isRtl() ? rect.right - event.clientX : event.clientX - rect.left;
   }
 
   protected getMousePosCol(mouseX: number) {
     const scrollLeft = this.scrollLeft();
     const cornerRect = this._cornerDom.getBoundingClientRect();
-    // Convert the mouse x from page coordinates into "flow" coordinates: a left-to-right
+    // Convert the mouse x from viewport coordinates into "flow" coordinates: a left-to-right
     // distance from the start of the first data column (which is the right edge for RTL).
     const gridX = isRtl() ? cornerRect.left - mouseX : mouseX - cornerRect.right;
     // Total width of frozen columns (if zero, no frozen column set)
@@ -1586,7 +1586,8 @@ export default class GridView extends BaseView {
                     },
                     dom.style("width", field.widthPx),
                     dom.style("borderRightWidth", v.borderWidthPx),
-                    viewCommon.makeResizable(field.width, { shouldSave: !this.isReadonly }),
+                    viewCommon.makeResizable(field.width, { shouldSave: !this.isReadonly,
+                      handles: isRtl() ? "w" : "e", isFlex: isRtl() }),
                     kd.toggleClass("selected", () => ko.unwrap(this.isColSelected.at(field._index()!)!)),
                     dom.on("contextmenu", (ev) => {
                     // This is a little hack to position the menu the same way as with a click
@@ -1993,7 +1994,7 @@ export default class GridView extends BaseView {
   protected colMouseMove(event: MouseEvent) {
     if (this.gristDoc.docModel.editingFormula.peek()) { return; }
 
-    const currentCol = Math.min(this.getMousePosCol(this._mouseFlowX(event)),
+    const currentCol = Math.min(this.getMousePosCol(event.clientX),
       this.viewSection.viewFields().peekLength - 1);
     this.cellSelector.col.end(currentCol);
   }
@@ -2145,7 +2146,7 @@ export default class GridView extends BaseView {
   }
 
   protected dragCols(event: MouseEvent) {
-    let dropIndex = Math.min(this.getMousePosCol(this._mouseFlowX(event)),
+    let dropIndex = Math.min(this.getMousePosCol(event.clientX),
       this.viewSection.viewFields().peekLength - 1);
     if (this.cellSelector.containsCol(dropIndex)) {
       dropIndex = this.cellSelector.colLower();

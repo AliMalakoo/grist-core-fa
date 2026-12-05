@@ -1,5 +1,5 @@
 import { makeT } from "app/client/lib/localization";
-import { rtlSetPopupToCreateDom } from "app/client/lib/rtlPlacement";
+import { attachAnchoredPopup, PopupControlLike } from "app/client/ui2018/AnchoredPopup";
 import { basicButton, primaryButton } from "app/client/ui2018/buttons";
 import { isLight, swatches } from "app/client/ui2018/ColorPalette";
 import { testId, theme, vars } from "app/client/ui2018/cssVars";
@@ -11,7 +11,6 @@ import { cssSelectBtn } from "app/client/ui2018/select";
 import { isValidHex } from "app/common/gutil";
 
 import { BindableValue, Computed, Disposable, dom, DomElementArg, Observable, onKeyDown, styled } from "grainjs";
-import { defaultMenuOptions, IOpenController } from "popweasel";
 
 const t = makeT("ColorSelect");
 
@@ -101,11 +100,14 @@ export function colorSelect(
     testId("color-select"),
   );
 
-  const domCreator = (ctl: IOpenController) => {
+  const domCreator = (ctl: PopupControlLike) => {
     onOpen?.();
     return buildColorPicker(ctl, { styleOptions, onSave, onRevert });
   };
-  rtlSetPopupToCreateDom(selectBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
+  // Not popweasel/popper: see app/client/ui2018/AnchoredPopup.ts for why the color palettes are
+  // placed by hand (right-to-left documents misplaced the popper-based popup, and its absolute
+  // box disturbed the layout of the panel it was opened from).
+  attachAnchoredPopup(selectBtn, domCreator);
 
   return selectBtn;
 }
@@ -140,9 +142,9 @@ export function colorButton(options: ColorButtonOptions): Element {
     testId("color-button"),
   );
 
-  const domCreator = (ctl: IOpenController) =>
+  const domCreator = (ctl: PopupControlLike) =>
     buildColorPicker(ctl, colorPickerOptions, colorPickerDomArgs);
-  rtlSetPopupToCreateDom(iconBtn, domCreator, { ...defaultMenuOptions, placement: "bottom-end" });
+  attachAnchoredPopup(iconBtn, domCreator);
 
   return iconBtn;
 }
@@ -155,7 +157,10 @@ interface ColorPickerOptions {
 }
 
 export function buildColorPicker(
-  ctl: IOpenController,
+  // Typed by the surface this function actually uses (close + onDispose), so both our own
+  // AnchoredPopup control and popweasel's IOpenController -- which RenameDocModal still passes --
+  // are accepted.
+  ctl: PopupControlLike,
   options: ColorPickerOptions,
   ...domArgs: DomElementArg[]
 ): Element {
